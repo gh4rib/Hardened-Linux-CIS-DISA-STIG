@@ -1,4 +1,4 @@
-# Rocky Linux Hardened
+# Hardened Linux
 
 Hardening for **Rocky Linux 9**, **Rocky Linux 10** and **Debian 13**: servers, desktops and virtual machines, x86_64.
 Podman, KVM and a normal desktop keep working. The model is the public documentation of CIQ's RLC Pro Hardened.
