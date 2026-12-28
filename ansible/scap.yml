@@ -1,0 +1,12 @@
+---
+# Independent audit with OpenSCAP. Changes no settings, copies the report to reports/HOST/ on your computer.
+#   ansible-playbook scap.yml -K -e benchmark=cis1        cis1, cis2, on Rocky also stig and cui
+- name: Audit with OpenSCAP
+  hosts: all
+  become: true
+  environment: "{{ proxy_env }}"
+  tasks:
+    - name: Scan
+      ansible.builtin.include_role:
+        name: compliance
+        tasks_from: scap

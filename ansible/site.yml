@@ -1,0 +1,28 @@
+---
+# Hardening: sysctl, GRUB arguments, LKRG, hardened_malloc, SSH, passwords, firewall, audit, updates.
+#   ansible-playbook site.yml -K                                this machine
+#   ansible-playbook -i inventory/remote.yml site.yml -K        remote machines
+#   ... --check --diff                                          show what would change
+#   ... -e rolling=1                                            one machine after the other
+- name: Harden Rocky Linux 9, Rocky Linux 10 and Debian 13
+  hosts: all
+  become: true
+  serial: "{{ rolling | default('100%') }}"
+  environment: "{{ proxy_env }}"
+  roles:
+    - role: hardening
+  post_tasks:
+    - name: Restart the machine
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+      when:
+        - hardening_reboot_needed | default(false)
+        - hardening_reboot | default(false) | bool
+        - ansible_connection | default('ssh') != 'local'
+      register: _restarted
+
+    - name: What is next
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Restarted. Now run verify.yml.' if _restarted is changed
+             else ('Restart this machine, then run verify.yml.' if hardening_reboot_needed | default(false) else 'Ready. Check it with verify.yml.') }}

@@ -1,0 +1,19 @@
+---
+# Smaller jobs:  ansible-playbook tools.yml -K -e tool=NAME
+#   virt            install QEMU/KVM on this host
+#   aide_baseline   create the AIDE baseline and the daily check
+#   lkrg_log        any LKRG alerts in the last 14 days?
+#   grub_password   protect GRUB. Needs hardening_grub_password_hash
+- name: Tools
+  hosts: all
+  become: true
+  environment: "{{ proxy_env }}"
+  tasks:
+    - name: Check the name of the tool
+      ansible.builtin.assert:
+        that: tool | default('') in ['virt', 'aide_baseline', 'lkrg_log', 'grub_password']
+        fail_msg: "Add -e tool=virt, aide_baseline, lkrg_log or grub_password"
+    - name: Run it
+      ansible.builtin.include_role:
+        name: hardening
+        tasks_from: "{{ tool }}"

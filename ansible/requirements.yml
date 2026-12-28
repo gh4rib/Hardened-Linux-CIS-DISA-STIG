@@ -1,0 +1,34 @@
+# ansible-galaxy install -r requirements.yml      (roles go to external_roles, collections to collections)
+# Everything comes from GitHub and is fixed to one commit.
+collections:
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 207ea056a76703f07d3e6f2dffad2feeb4d5d25a      # 10.7.0
+  - name: https://github.com/ansible-collections/community.crypto.git
+    type: git
+    version: e58fe63dde2a684ca5803d092c8a34c7a94b6ead      # 2.26.0
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: 4c6898ee6ef4e945f72ef3752203ed767a6e0e7f      # 2.0.0
+
+roles:   # only for lockdown.yml
+  - name: RHEL9-CIS
+    src: https://github.com/ansible-lockdown/RHEL9-CIS.git
+    scm: git
+    version: 10ec76701bf3d1c4a12a580ced0109ab03ec4aca      # 2.5.0
+  - name: RHEL9-STIG
+    src: https://github.com/ansible-lockdown/RHEL9-STIG.git
+    scm: git
+    version: d01963d8216a156078a9dbcec7220b60d9eb955a      # 2.9.1
+  - name: RHEL10-CIS
+    src: https://github.com/ansible-lockdown/RHEL10-CIS.git
+    scm: git
+    version: 82dc3b7e1a757a41310020f32f71655c94c87d28      # 1.2.0
+  - name: RHEL10-STIG
+    src: https://github.com/ansible-lockdown/RHEL10-STIG.git
+    scm: git
+    version: 3ef62d3ff211338b71860dd2d726b88bd5f01999      # 1.2.2
+  - name: DEBIAN13-CIS
+    src: https://github.com/ansible-lockdown/DEBIAN13-CIS.git
+    scm: git
+    version: af603cba571b3f08227ae9eb184563208fcb07e8      # 1.1.2

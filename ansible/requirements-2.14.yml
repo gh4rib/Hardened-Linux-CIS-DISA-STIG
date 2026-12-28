@@ -1,0 +1,9 @@
+# For ansible-core 2.14 from Rocky Linux 9:   ansible-galaxy install -r requirements-2.14.yml
+# These are the newest collections that support 2.14. The roles for lockdown.yml are missing here, they need Ansible 2.16.
+collections:
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 12b000ac76575620a6de655e81187d48a251f296      # 9.5.13
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: f48515aad3f253fd7f8a2830b42b0bd0fa6cd727      # 1.5.4

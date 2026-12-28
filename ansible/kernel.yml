@@ -1,0 +1,73 @@
+---
+# Hardened LTS kernel: 6.1 on Rocky 9, 6.12 on Rocky 10 and Debian 13.
+#   ansible-playbook kernel.yml -K -e kernel_action=ACTION
+#     check     newest release, what is installed, Secure Boot, free space
+#     build     tools, source, signature check, compile, packages
+#     install   install the packages. Your old kernel stays the default
+#     try       start the new kernel ONCE at the next restart
+#     confirm   after a good test: make the running kernel the default
+#     remove    needs -e kernel_version=VERSION
+#     all       build, install, try. Remote machines also restart and are confirmed if they come back
+- name: Hardened kernel
+  hosts: all
+  become: false      # the build runs as the login user, only the steps that need it use sudo
+  environment: "{{ proxy_env }}"
+  vars:
+    kernel_action: check
+  tasks:
+    - name: Check the action
+      ansible.builtin.assert:
+        that: kernel_action in ['check', 'build', 'install', 'try', 'confirm', 'remove', 'all']
+        fail_msg: "kernel_action must be check, build, install, try, confirm, remove or all"
+
+    - name: Settings and facts
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: facts
+        public: true
+
+    - name: Check
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: check
+      when: kernel_action == 'check'
+
+    - name: Build
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: build
+      when:
+        - kernel_action in ['build', 'all']
+        - not kernel_builder or inventory_hostname == kernel_builder
+
+    - name: Install
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: install
+      when: kernel_action in ['install', 'all']
+
+    - name: Try
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: try
+      when: kernel_action in ['try', 'all']
+
+    - name: Restart into the new kernel
+      become: true
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+      when:
+        - kernel_action == 'all'
+        - ansible_connection | default('ssh') != 'local'
+
+    - name: Confirm
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: confirm
+      when: kernel_action == 'confirm' or (kernel_action == 'all' and ansible_connection | default('ssh') != 'local')
+
+    - name: Remove
+      ansible.builtin.include_role:
+        name: kernel
+        tasks_from: remove
+      when: kernel_action == 'remove'

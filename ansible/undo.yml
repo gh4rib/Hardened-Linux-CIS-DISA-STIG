@@ -1,0 +1,15 @@
+---
+# Puts the settings back. Packages, repositories, the firewall and ansible-lockdown changes stay.
+#   ansible-playbook undo.yml -K -e undo_confirm=yes
+- name: Undo the hardening
+  hosts: all
+  become: true
+  tasks:
+    - name: Ask for a clear yes
+      ansible.builtin.assert:
+        that: undo_confirm | default('no') | bool
+        fail_msg: "This removes the hardening. Add: -e undo_confirm=yes"
+    - name: Undo
+      ansible.builtin.include_role:
+        name: hardening
+        tasks_from: undo

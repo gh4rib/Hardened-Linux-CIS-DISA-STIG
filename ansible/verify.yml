@@ -1,0 +1,10 @@
+---
+# Checks that the settings are really active. Changes nothing.
+- name: Verify the hardening
+  hosts: all
+  become: true
+  tasks:
+    - name: Run the checks
+      ansible.builtin.include_role:
+        name: hardening
+        tasks_from: verify
