@@ -1,122 +1,183 @@
-# Rocky Linux Hardened: Ansible
+# Rocky Linux Hardened
 
-The same hardening as the shell scripts, as Ansible roles, for Rocky Linux 9, Rocky Linux 10 and Debian 13 on x86_64.
-It works on this computer and on remote machines.
+Hardening for **Rocky Linux 9**, **Rocky Linux 10** and **Debian 13**: servers, desktops and virtual machines, x86_64.
+Podman, KVM and a normal desktop keep working. The model is the public documentation of CIQ's RLC Pro Hardened.
+Independent work, not made or supported by CIQ. State: 28 December 2026.
 
-> **State: written, never run on a machine.** The YAML and Ansible syntax, all variables (3 systems, 3 profiles) and the syntax of
-> the shell commands inside were checked. The shell scripts these roles come from were tested in part, see the main README.
-> Try it first in a virtual machine with a snapshot.
+## Two ways to use it
 
-## 1. Prepare the computer you start Ansible from
+| | Shell scripts | Ansible playbooks |
+|---|---|---|
+| For | One machine, you sit in front of it | One or many machines, local or over SSH |
+| Needs | Nothing, only `sudo` | Ansible 2.14 or newer, so the one of Rocky 9 is enough. CIS and STIG need 2.16.1 |
+| Settings | Questions, or `/etc/host-hardening.conf` | Inventory and `group_vars` |
+| If a change locks you out | You fix it on the console | SSH and firewall changes undo themselves |
+| Tested | In part, in emulators | Dry runs only |
+| Read | **[README-scripts.md](README-scripts.md)** | **[ansible/README.md](ansible/README.md)** |
 
-Ansible 2.16 or newer is needed. Rocky 9 has only 2.14, so use a virtual environment:
+Both set the same values. **Use only one of them on a machine.** To change from the scripts to the playbooks, run the script's `undo` and restart first.
 
-```bash
-sudo dnf install python3.12 python3.12-pip git        # Rocky 9. Rocky 10: python3 python3-pip git
-sudo apt install python3-venv git                     # Debian 13
+## Files
 
-cd ansible
-python3.12 -m venv ~/ansible-venv                     # Rocky 10 and Debian 13: python3 -m venv ~/ansible-venv
-. ~/ansible-venv/bin/activate
-pip install ansible-core==2.18.7 jmespath passlib netaddr
-ansible-galaxy install -r requirements.yml            # collections and ansible-lockdown roles, fixed to one commit
+```
+README.md                  this file
+README-scripts.md          all commands and settings of the scripts
+rocky9.md  rocky10.md  debian13.md        step by step for one system, with the scripts
+SYSTEM-kernel.sh           builds and installs the hardened kernel       (rocky9, rocky10, debian13)
+SYSTEM-hardening.sh        everything else
+ansible/README.md          how to use the playbooks
+ansible/*.yml              site, verify, undo, kernel, lockdown, scap, tools
+ansible/roles/             hardening, kernel, compliance
 ```
 
-## 2. This computer
+## Quick start
+
+Take a snapshot first. On a remote machine, put your SSH key on it and keep one session open.
 
 ```bash
-nano inventory/local.yml                              # hardening_profile: desktop, server or vm
-ansible-playbook site.yml -K --check --diff           # shows what would change
-ansible-playbook site.yml -K                          # -K asks for your sudo password
-sudo reboot
+# Scripts, here Rocky 9
+sudo ./rocky9-hardening.sh configure
+sudo ./rocky9-hardening.sh plan          # changes nothing
+sudo ./rocky9-hardening.sh apply && sudo reboot
+sudo ./rocky9-hardening.sh verify
+```
+
+```bash
+# Playbooks, this computer
+cd ansible && ansible-galaxy install -r requirements.yml          # Rocky 9 with its own Ansible: requirements-2.14.yml
+ansible-playbook site.yml -K --check --diff
+ansible-playbook site.yml -K && sudo reboot
 ansible-playbook verify.yml -K
 ```
 
-`--check` cannot show everything: steps that need a package which is not installed yet are skipped or reported as "ignored".
+The hardened kernel is optional. The rest also works with the normal kernel of your system.
 
-## 3. Remote machines
+## What is inside
 
-Log in as a **normal user with an SSH key and sudo**. Put the machines into `inventory/remote.yml`, then:
+| Part | Version | Notes |
+|---|---|---|
+| Kernel with the [linux-hardened](https://github.com/anthraxx/linux-hardened) patch | LTS only: 6.1 on Rocky 9, 6.12 on Rocky 10 and Debian 13 | The signature of the source is checked before every build |
+| [LKRG](https://lkrg.org), watches the running kernel | 1.0.1 | Starts in log mode, `enforce` comes later |
+| [hardened_malloc](https://github.com/GrapheneOS/hardened_malloc) | 2026121600, on Rocky 9 the SIG/Security package | For programs started by root |
+| sysctl settings, GRUB arguments, module blocklist | KSPP recommendations | Lists below |
+| SSH, passphrases, lockout, firewall, audit rules, updates | | Post-quantum key exchange first |
+| CIS and DISA STIG | [ansible-lockdown](https://github.com/ansible-lockdown) | Applies the rules |
+| Audit | [OpenSCAP](https://www.open-scap.org) | Changes nothing, shows what is new since the last scan |
 
-```bash
-ansible -i inventory/remote.yml all -m ping
-ansible-playbook -i inventory/remote.yml site.yml -K -e rolling=1 --limit vm1.example.com     # one machine first
-ansible-playbook -i inventory/remote.yml site.yml -K -e rolling=1
-ansible-playbook -i inventory/remote.yml verify.yml -K
-```
+## Profiles
 
-**Protection against locking yourself out.** Before SSH or the firewall changes, a timer is started on the machine. Ansible then opens
-a new connection. If that fails, the timer puts the old SSH file back, or stops the firewall, after `hardening_rollback_seconds` (180).
-The SSH port in use is opened in the firewall first. Passwords for SSH are turned off only when an admin user already has a key.
+| | server | desktop | vm |
+|---|---|---|---|
+| Runs virtual machines | detect | detect | no |
+| Podman and Docker | yes | yes | no |
+| Namespaces for normal users | on | on | **off** |
+| hardened_malloc variant | strong | light | strong |
+| SSH tunnels | no | yes | no |
+| USB disks, Bluetooth | blocked | allowed | blocked |
+| Crash dumps | off | allowed | off |
+| IOMMU arguments | yes | yes | not needed |
+| AIDE | yes | no | yes |
 
-Restarts: remote machines restart only with `-e hardening_reboot=true`. The local machine is never restarted.
+Every single line can be changed.
 
-## 4. Playbooks
+## Virtual machines
 
-| Playbook | What it does |
+| You use | Setting | What changes |
+|---|---|---|
+| KVM, virt-manager | found by itself | Nothing is weaker. Forwarding stays on for the networks of the guests |
+| VirtualBox or VMware | hypervisor = `mixed`, **before** you install them | LKRG checks less, because VirtualBox changes the running kernel. hardened_malloc only for root |
+| None | `none` | |
+
+Inside a guest use the profile `vm`. Rocky 10 guests need a CPU model of x86-64-v3 or newer, for example `host-passthrough`.
+
+## Kernel settings
+
+### GRUB arguments
+
+| Argument | When |
 |---|---|
-| `site.yml` | sysctl, GRUB arguments, LKRG 1.0.1, hardened_malloc, SSH, passwords, firewall, audit, updates |
-| `verify.yml` | checks that all of it is active, changes nothing |
-| `kernel.yml -e kernel_action=...` | hardened LTS kernel: `check`, `build`, `install`, `try`, `confirm`, `remove`, `all` |
-| `lockdown.yml -e benchmark=...` | CIS and STIG with [ansible-lockdown](https://github.com/ansible-lockdown). Audit only, until you add `-e lockdown_apply=yes` |
-| `scap.yml -e benchmark=...` | independent OpenSCAP audit, report in `reports/HOST/` |
-| `tools.yml -e tool=...` | `virt` (QEMU/KVM), `aide_baseline`, `lkrg_log`, `grub_password` |
-| `undo.yml -e undo_confirm=yes` | puts the settings back. Packages, firewall and ansible-lockdown changes stay |
+| `init_on_alloc=1 init_on_free=1` | always: memory is cleared before and after use |
+| `slab_nomerge page_alloc.shuffle=1 randomize_kstack_offset=on` | always: harder to predict memory layout |
+| `vsyscall=none debugfs=off` | always: old and debugging interfaces off |
+| `iommu.passthrough=0 iommu.strict=1`, on Intel also `intel_iommu=on` | server, desktop: devices reach only their own memory |
+| `kvm.enable_virt_at_load=0` | server, desktop, if the kernel has it: KVM and VirtualBox can take turns |
+| `proc_mem.force_override=never`, desktop `ptrace` | kernel 6.12 and newer |
+| `audit=1 audit_backlog_limit=8192` | while audit rules are on |
+| `mitigations=auto,nosmt` | only if you turn hyperthreading off, for hosts with untrusted guests |
 
-## 5. Settings
+### sysctl
 
-All settings with explanations: `roles/hardening/defaults/main.yml` and `roles/kernel/defaults/main.yml`.
-Write your own values into `group_vars/all.yml`, `group_vars/GROUP.yml`, `host_vars/HOST.yml` or the inventory. The important ones:
+File: `/etc/sysctl.d/zz-host-hardening.conf`
 
-| Setting | Values |
+| Setting | Value |
 |---|---|
-| `hardening_profile` | `server`, `desktop`, `vm`. Decides most defaults |
-| `hardening_hypervisor` | `auto`, `none`, `kvm`, `mixed`. `mixed` = VirtualBox or VMware, LKRG is relaxed for them |
-| `hardening_containers` | `true` keeps Podman and Docker working |
-| `hardening_lkrg` | `off`, `log`, `enforce`. Start with `log`, look at `tools.yml -e tool=lkrg_log` after some days, then `enforce` |
-| `hardening_malloc` | `off`, `root`, `all`. `all` can break single programs, and does not go with `mixed` |
-| `proxy` | a proxy **the target machine** can reach. `127.0.0.1` means the target itself |
+| `kernel.kptr_restrict`, `kernel.dmesg_restrict`, `kernel.randomize_va_space` | 2, 1, 2 |
+| `kernel.perf_event_paranoid` | 3 on kernels that know it |
+| `kernel.yama.ptrace_scope` | 2, desktop 1 |
+| `kernel.unprivileged_bpf_disabled`, `net.core.bpf_jit_harden` | 1, 2 |
+| `vm.unprivileged_userfaultfd` | 0 |
+| `dev.tty.ldisc_autoload`, `dev.tty.legacy_tiocsti` | 0, 0 |
+| `fs.protected_symlinks`, `_hardlinks`, `_fifos`, `_regular` | 1, 1, 2, 2 |
+| `fs.suid_dumpable` | 0 |
+| `net.ipv4.tcp_syncookies`, `icmp_echo_ignore_broadcasts` | 1, 1 |
+| Redirects and source routing, IPv4 and IPv6 | 0 |
+| `net.ipv4.conf.*.log_martians`, `net.ipv4.conf.all.rp_filter` | 1, 2 |
+| `user.max_user_namespaces` | 0, only if namespaces for normal users are off |
+| `kernel.core_pattern` | <code>&#124;/bin/false</code>, only if crash dumps are off |
 
-If a machine cannot reach GitHub directly, set `proxy`. For the `ansible-galaxy` step on your own computer use `https_proxy=... ansible-galaxy ...`.
+Settings a kernel does not have are skipped.
 
-## 6. Hardened kernel
+## CIS and STIG
 
-Rocky 9 gets 6.1 LTS, Rocky 10 and Debian 13 get 6.12 LTS, always linux-hardened from anthraxx with a signature check.
-Secure Boot must be off, the kernel is not signed yet.
+| System | Roles of ansible-lockdown | Levels |
+|---|---|---|
+| Rocky 9 | RHEL9-CIS 2.5.0, RHEL9-STIG 2.9.1 | `cis1`, `cis2`, `stig` |
+| Rocky 10 | RHEL10-CIS 1.2.0, RHEL10-STIG 1.2.2 | `cis1`, `cis2`, `stig` |
+| Debian 13 | DEBIAN13-CIS 1.1.2 | `cis1`, `cis2`. DISA has no STIG for Debian |
 
-```bash
-ansible-playbook kernel.yml -K -e kernel_action=check
-ansible-playbook kernel.yml -K -e kernel_action=build -e kernel_modules=local     # local: fast, this machine only. all: hours, 25 GB
-ansible-playbook kernel.yml -K -e kernel_action=install
-ansible-playbook kernel.yml -K -e kernel_action=try && sudo reboot                # starts it once, then the old one again
-ansible-playbook kernel.yml -K -e kernel_action=confirm                           # makes it the default
-ansible-playbook site.yml -K                                                      # LKRG for the new kernel
-```
+The values for the roles follow your settings, so that they do not break what you use:
 
-- Rocky 9: `-e kernel_base=elrepo` (default) or `sig`. `sig` turns the SIG LTS repository on and the mainline one off. That repository
-  has only the source package of 6.1.31, so its configuration is used with the newest 6.1 code.
-- One machine builds for all others with the same system: `-e kernel_builder=srv1.example.com`. Keep `kernel_modules=all` for this.
-- `kernel_action=all` builds, installs and tries. Remote machines are then restarted and the kernel is confirmed if they come back.
-  If one does not come back, switch it off and on: the old kernel starts.
+- **Kept working:** Podman, virtual machines, SSH tunnels, USB and Wi-Fi on desktops, the graphical desktop.
+- **Left out:** the roles' own password and lockout rules for CIS (this project has its own), smart cards, FIPS rules while FIPS is off,
+  a deny-all fapolicyd, the remote log server, and lockouts that only an administrator can end.
+- **Careful:** SSH then accepts only your admin users, and `su` works only for one group. There is no undo, only your snapshot.
 
-## 7. CIS and DISA STIG
+Afterwards run the hardening again, so that its values win, restart, and check with OpenSCAP.
 
-```bash
-ansible-playbook lockdown.yml -K -e benchmark=cis1                          # audit only
-ansible-playbook lockdown.yml -K -e benchmark=cis1 -e lockdown_apply=yes    # changes the system. Snapshot first
-ansible-playbook site.yml -K                                                # the settings of this project win again
-ansible-playbook scap.yml -K -e benchmark=cis1                              # independent check
-```
+## When something breaks
 
-`benchmark`: `cis1`, `cis2`, on Rocky also `stig`, for `scap.yml` also `cui`. DISA has no STIG for Debian.
-What is switched off, and why, is in `roles/compliance/vars/`. It follows your settings, so containers, virtual machines and the desktop
-keep working. Your own values: `-e @my-lockdown.yml`. There is no undo, only a copy of `/etc` in `/root` and your snapshot.
+| Problem | Fix |
+|---|---|
+| The hardened kernel does not start | Switch the machine off and on. After `try` the old kernel starts again |
+| No start after the hardening | GRUB: press `e`, remove the added arguments once, Ctrl+X |
+| Panic with LKRG | The same place, add `nolkrg` |
+| Black screen with `intel_iommu=on` | Use `intel_iommu=on,igfx_off` |
+| Locked out of SSH | On the console: `sudo rm /etc/ssh/sshd_config.d/00-host-hardening.conf`, then reload SSH |
+| Programs crash with hardened_malloc for all | Set it to `root`. No login possible: live USB, delete `/etc/ld.so.preload` |
+| Account locked | `sudo faillock --user NAME --reset` |
 
-## 8. Good to know
+## What was tested
 
-- **Do not mix script and playbook on one machine.** If the script was used, run its `undo` first. `site.yml` stops if it finds the script's files.
-  The packages that the kernel script built can be used by `kernel.yml` and the other way round.
-- The original files and notes are in `/var/lib/host-hardening-ansible` on each machine. `undo.yml` needs them.
-- Not converted: the script's question dialog (`configure`, use the variables) and turning on FIPS mode.
-- GRUB password: create a hash with `grub2-mkpasswd-pbkdf2` (Rocky) or `grub-mkpasswd-pbkdf2` (Debian), store it with `ansible-vault`
-  as `hardening_grub_password_hash`, then run `tools.yml -e tool=grub_password`.
+Nothing was tested on real hardware. The package servers of Rocky, ELRepo and Debian were not reachable where this was made.
+
+| | Rocky 9 | Rocky 10 | Debian 13 |
+|---|---|---|---|
+| Hardened kernel, built for one machine (`MODULES=local`), installed and started in an emulator | yes | yes | yes |
+| LKRG 1.0.1 and hardened_malloc loaded | yes | yes | yes |
+| Hardening script: `apply`, restart, `verify` without FAIL | yes | yes | **no**, stopped at the firewall, not repeated |
+| KVM guests with LKRG, overlay mounts as Podman needs them, ZFS modules | yes | yes | yes |
+| Playbooks: dry run of every part except the packages | yes | yes | yes |
+| Playbooks: applied for real, or over SSH | **no** | **no** | **no** |
+| ansible-lockdown rules applied, or OpenSCAP scan | **no** | **no** | **no** |
+
+Also not tested: kernels with all drivers (`MODULES=all`) or for guests (`VARIANT=vm`), Secure Boot, a graphical desktop, suspend, FIPS,
+and a running VirtualBox or VMware guest. The details for the scripts are in [README-scripts.md](README-scripts.md).
+
+Start with a throwaway virtual machine, then one real machine, then the rest.
+
+## Limits
+
+- **Secure Boot must be off for the hardened kernels.** Signing them comes later. The normal kernels work with Secure Boot.
+- **Kernel updates are your job.** `dnf` and `apt` do not know the hardened kernel. Check for a new release every week.
+- After every change of the kernel version, run the hardening again: LKRG has to be built for it.
+- No vendor support, no certified FIPS modules, no formal compliance claim.
