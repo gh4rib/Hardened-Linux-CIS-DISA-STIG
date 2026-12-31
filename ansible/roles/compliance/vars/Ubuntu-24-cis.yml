@@ -1,0 +1,71 @@
+# Variables for the role UBUNTU24-CIS, worked out from the settings of this project, so that the role does not break what the machine needs.
+# Your own values: put them into a file and add -e @my-lockdown.yml. They win over these.
+skip_reboot: true
+
+# Level, and nothing that is known to break running systems
+ubtu24cis_level_2: "{{ benchmark != 'cis1' }}"
+ubtu24cis_disruption_high: false
+
+# GRUB password: use tools.yml -e tool=grub_password instead
+ubtu24cis_rule_1_4_1: false
+
+# Containers and virtual machines need forwarding and overlayfs
+ubtu24cis_is_router: "{{ hardening_containers | bool or hardening_running_vms != 'none' }}"
+ubtu24cis_rule_1_1_1_6: "{{ not hardening_containers | bool }}"
+ubtu24cis_rule_4_1_5: "{{ not hardening_containers | bool }}"
+
+# Snaps need squashfs
+ubtu24cis_rule_1_1_1_7: false
+
+# A desktop keeps its graphical login, automounting, printing, network discovery, Wi-Fi and free outgoing connections. Rule 1.7.7 would switch Wayland off
+ubtu24cis_desktop_required: "{{ hardening_profile == 'desktop' }}"
+ubtu24cis_rule_1_7_4: "{{ hardening_profile != 'desktop' }}"
+ubtu24cis_rule_1_7_7: "{{ hardening_profile != 'desktop' }}"
+ubtu24cis_rule_2_1_3: "{{ hardening_profile != 'desktop' }}"
+ubtu24cis_rule_2_1_14: "{{ hardening_profile != 'desktop' }}"
+ubtu24cis_rule_2_1_23: "{{ hardening_profile != 'desktop' }}"
+ubtu24cis_rule_3_1_2: "{{ hardening_profile != 'desktop' }}"
+ubtu24cis_rule_4_1_4: "{{ hardening_profile != 'desktop' }}"
+
+# The same choices as in the hardening role
+ubtu24cis_rule_1_1_1_10: "{{ hardening_block_usb_storage | bool }}"
+ubtu24cis_rule_3_1_3: "{{ hardening_block_bluetooth | bool }}"
+ubtu24cis_rule_5_1_8: "{{ hardening_forwarding == 'no' }}"
+ubtu24cis_config_aide: "{{ hardening_aide | bool }}"
+
+# Cloud images: without passwordless sudo nobody could become root
+ubtu24cis_rule_5_2_4: "{{ hardening_host.admin_has_password }}"
+
+# Only these users may log in with SSH
+ubtu24cis_sshd_allow_users: "{{ (hardening_host.admins + ([ansible_facts.env.SUDO_USER] if ansible_facts.env.SUDO_USER is defined and ansible_facts.env.SUDO_USER != 'root' else [])) | unique | join(' ') }}"
+
+# Passphrases and lockout are done by the hardening role. The benchmark would put a second set next to it
+ubtu24cis_rule_5_3_1_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_1_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_1_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_2_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_2_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_2_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_2_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_1_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_1_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_1_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_5: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_6: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_7: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_2_8: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_3_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_3_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_3_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_4_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_4_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_4_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_3_4_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+ubtu24cis_rule_5_3_1_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+
+# The role stops when root has no password. A locked root account, the default of Ubuntu, is fine too
+ubtu24cis_rule_5_4_2_4: "{{ hardening_host.root_has_password }}"

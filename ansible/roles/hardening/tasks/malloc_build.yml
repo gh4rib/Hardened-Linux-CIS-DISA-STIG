@@ -1,0 +1,72 @@
+---
+- name: Which version is installed
+  ansible.builtin.shell:
+    cmd: "cat {{ hardening_state }}/hardened_malloc.commit 2>/dev/null; ls {{ hardening_libdir }}/libhardened_malloc.so {{ hardening_libdir }}/libhardened_malloc-light.so 2>/dev/null | wc -l"
+  register: _hm_now
+  changed_when: false
+  check_mode: false
+
+- name: Build
+  when:
+    - _hm_now.stdout_lines != [hardening_malloc_commit, '2']
+    - not ansible_check_mode
+  block:
+    - name: Compiler
+      ansible.builtin.package:
+        name: "{{ hardening_malloc_packages }}"
+        state: present
+
+    - name: Folder for the build
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: hardened_malloc.
+      register: _hm_tmp
+
+    - name: Source, exactly the checked commit
+      ansible.builtin.git:
+        repo: https://github.com/GrapheneOS/hardened_malloc
+        dest: "{{ _hm_tmp.path }}/src"
+        version: "{{ hardening_malloc_commit }}"
+      register: _hm_git
+      retries: 3
+      delay: 5
+      until: _hm_git is success
+
+    - name: Compile both variants      # needs GCC 14 or newer
+      ansible.builtin.command:
+        cmd: >-
+          make -s CC={{ hardening_malloc_cc }} CXX={{ hardening_malloc_cxx }} VARIANT={{ item }} CONFIG_NATIVE=false CONFIG_WERROR=false
+        chdir: "{{ _hm_tmp.path }}/src"
+      loop: [default, light]
+      changed_when: true
+
+    - name: Install      # as a new file, so programs that use the old one keep running
+      ansible.builtin.copy:
+        src: "{{ _hm_tmp.path }}/src/{{ item }}"
+        dest: "{{ hardening_libdir }}/{{ item | basename }}"
+        remote_src: true
+        mode: "0755"
+      loop: [out/libhardened_malloc.so, out-light/libhardened_malloc-light.so]
+
+    - name: Remember the version
+      ansible.builtin.copy:
+        content: "{{ hardening_malloc_commit }}\n"
+        dest: "{{ hardening_state }}/hardened_malloc.commit"
+        mode: "0600"
+  always:
+    - name: Remove the build folder
+      ansible.builtin.file:
+        path: "{{ _hm_tmp.path }}"
+        state: absent
+      when: _hm_tmp.path is defined
+
+- name: Start scripts for single programs
+  ansible.builtin.template:
+    src: preload.sh.j2
+    dest: "/usr/local/bin/{{ item.name }}"
+    mode: "0755"
+  loop:
+    - {name: hardened_malloc_preload.sh, lib: "{{ hardening_libdir }}/libhardened_malloc.so"}
+    - {name: hardened_malloc_light_preload.sh, lib: "{{ hardening_libdir }}/libhardened_malloc-light.so"}
+  loop_control:
+    label: "{{ item.name }}"

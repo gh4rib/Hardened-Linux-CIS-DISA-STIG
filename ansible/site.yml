@@ -4,7 +4,7 @@
 #   ansible-playbook -i inventory/remote.yml site.yml -K        remote machines
 #   ... --check --diff                                          show what would change
 #   ... -e rolling=1                                            one machine after the other
-- name: Harden Rocky Linux 9, Rocky Linux 10 and Debian 13
+- name: Harden Rocky Linux 9, Rocky Linux 10, Debian 13 and Ubuntu 24.04
   hosts: all
   become: true
   serial: "{{ rolling | default('100%') }}"

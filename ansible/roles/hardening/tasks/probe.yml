@@ -1,0 +1,45 @@
+---
+- name: Collect facts
+  ansible.builtin.setup:
+    gather_subset: [min, hardware, virtual]
+  when: ansible_facts.distribution is not defined or ansible_facts.kernel is not defined
+
+- name: Load the values of this system
+  ansible.builtin.include_vars: "{{ ansible_facts.distribution }}-{{ ansible_facts.distribution_major_version }}.yml"
+  when: ansible_facts.distribution ~ '-' ~ ansible_facts.distribution_major_version in ['Rocky-9', 'Rocky-10', 'Debian-13', 'Ubuntu-24']
+
+- name: Look at hardware, virtual machines, administrators and SSH
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      export LC_ALL=C PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
+      yes_no() { if "$@" >/dev/null 2>&1; then echo true; else echo false; fi; }
+      vms=false; if [ -e /usr/lib/virtualbox/VirtualBoxVM ] || [ -e /usr/lib/vmware/bin/vmware-vmx ]; then vms=true; fi
+      share=false; if modinfo -p kvm 2>/dev/null | grep '^enable_virt_at_load' >/dev/null; then share=true; fi
+      sb=false; if mokutil --sb-state 2>/dev/null | grep -i 'SecureBoot enabled' >/dev/null; then sb=true; fi
+      fips=false; if [ "$(cat /proc/sys/crypto/fips_enabled 2>/dev/null)" = 1 ]; then fips=true; fi
+      # members of wheel and sudo, and users named in sudoers, as on cloud images
+      admins="$({ getent group wheel sudo | cut -d: -f4 | tr ',' '\n'
+        cat /etc/sudoers /etc/sudoers.d/* 2>/dev/null | grep -oE '^[a-z_][a-z0-9_.-]*[[:space:]]+ALL[[:space:]]*=' | sed 's/[[:space:]].*//'; } |
+        grep -vx root | grep . | sort -u | while read -r u; do if getent passwd "$u" >/dev/null; then echo "$u"; fi; done)"
+      key=false; pw=false; list=""
+      for u in $admins; do
+        list="$list${list:+,}\"$u\""; h="$(getent passwd "$u" | cut -d: -f6)"
+        if [ -n "$h" ] && [ -s "$h/.ssh/authorized_keys" ]; then key=true; fi
+        case "$(getent shadow "$u" | cut -d: -f2)" in \$*) pw=true;; esac
+      done
+      rootpw=false; case "$(getent shadow root | cut -d: -f2)" in \$*) rootpw=true;; esac
+      ports=""; if [ -x /usr/sbin/sshd ]; then
+        mkdir -p /run/sshd; ports="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -un | paste -sd, -)"; ports="${ports:-22}"; fi
+      printf '{"is_vm":%s,"is_intel":%s,"has_kvm":%s,"third_party_hypervisor":%s,"kvm_can_share":%s,"secure_boot":%s,"fips":%s,"admins":[%s],"admin_has_key":%s,"admin_has_password":%s,"root_has_password":%s,"has_sshd":%s,"ssh_ports":[%s]}' \
+        "$(yes_no systemd-detect-virt -q --vm)" "$(yes_no grep -qm1 GenuineIntel /proc/cpuinfo)" "$(yes_no test -e /dev/kvm)" "$vms" "$share" "$sb" "$fips" \
+        "$list" "$key" "$pw" "$rootpw" "$(yes_no test -x /usr/sbin/sshd)" "$ports"
+  register: _probe
+  changed_when: false
+  check_mode: false
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    hardening_host: "{{ _probe.stdout | from_json }}"
+    hardening_id: "{{ ansible_facts.distribution | lower }}{{ ansible_facts.distribution_major_version }}"
+    hardening_notes: "{{ hardening_notes | default([]) }}"

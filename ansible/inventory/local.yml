@@ -1,0 +1,7 @@
+# This machine. Used when you give no -i option.
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+      ansible_python_interpreter: /usr/bin/python3   # the system's own Python, it has the dnf and apt modules
+      hardening_profile: desktop                     # server, desktop or vm

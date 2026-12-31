@@ -1,0 +1,28 @@
+---
+- name: USBGuard on
+  when: hardening_usbguard | bool
+  block:
+    - name: Is it on already
+      ansible.builtin.command: systemctl is-enabled usbguard
+      register: _usb_on
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow the devices that are plugged in now      # a fresh list every time it is switched on
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          p="$(usbguard generate-policy 2>/dev/null)" || { systemctl disable --now usbguard usbguard-dbus >/dev/null 2>&1; echo "no USB controller"; exit 0; }
+          umask 077; printf '# {{ hardening_mark }}\n%s\n' "$p" > /etc/usbguard/rules.conf
+          systemctl enable usbguard >/dev/null 2>&1; systemctl restart usbguard; touch {{ hardening_state }}/usbguard.ours; echo changed
+      register: _usb
+      changed_when: "'changed' in _usb.stdout"
+      when: _usb_on.stdout != 'enabled'
+
+- name: USBGuard off, only if this role has turned it on
+  ansible.builtin.shell:
+    cmd: "systemctl disable --now usbguard usbguard-dbus 2>/dev/null; rm -f {{ hardening_state }}/usbguard.ours"
+    removes: "{{ hardening_state }}/usbguard.ours"
+  changed_when: true
+  when: not hardening_usbguard | bool

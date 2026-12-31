@@ -1,0 +1,72 @@
+---
+- name: Package lists
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ubuntu, GCC 14 is in universe
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      if apt-cache show gcc-14 >/dev/null 2>&1; then exit 0; fi
+      command -v add-apt-repository >/dev/null || apt-get -q -y install software-properties-common >/dev/null
+      add-apt-repository -y universe >/dev/null && echo changed
+  register: _universe
+  changed_when: "'changed' in _universe.stdout"
+  when: hardening_id == 'ubuntu24' and not ansible_check_mode
+
+- name: Is Kicksecure's security-misc installed
+  ansible.builtin.command: dpkg-query -W -f=${db:Status-Status} security-misc
+  register: _kick
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Note the overlap
+  ansible.builtin.set_fact:
+    hardening_notes: "{{ hardening_notes + ['Kicksecure security-misc is installed. It sets many of the same things, use only one of the two.'] }}"
+  when: _kick.stdout == 'installed'
+
+- name: AIDE, without the mail server it recommends
+  ansible.builtin.apt:
+    name: [aide, aide-common]
+    state: present
+    install_recommends: false
+  when: hardening_aide | bool
+
+- name: Packages
+  ansible.builtin.apt:
+    name: "{{ hardening_packages }}"
+    state: present
+
+- name: USBGuard, without locking out the keyboard
+  when: hardening_usbguard | bool
+  block:
+    - name: Is it installed
+      ansible.builtin.stat:
+        path: /usr/sbin/usbguard
+      register: _usbguard
+
+    - name: Install it while it cannot start      # the package blocks devices as soon as it runs
+      when: not _usbguard.stat.exists
+      block:
+        - name: Mask the service
+          ansible.builtin.file:
+            src: /dev/null
+            dest: /etc/systemd/system/usbguard.service
+            state: link
+        - name: Install USBGuard
+          ansible.builtin.apt:
+            name: usbguard
+            state: present
+        - name: Unmask the service
+          ansible.builtin.file:
+            path: /etc/systemd/system/usbguard.service
+            state: absent
+        - name: No rules yet, usbguard.yml writes them before the first start
+          ansible.builtin.file:
+            path: /etc/usbguard/rules.conf
+            state: absent
+        - name: Read the units again
+          ansible.builtin.systemd_service:
+            daemon_reload: true

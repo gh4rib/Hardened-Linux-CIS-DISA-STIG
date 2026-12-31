@@ -1,0 +1,16 @@
+---
+- name: Configuration of Ubuntu's 6.8 kernel, from /boot or else from its package
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_dir }}"
+    cmd: |
+      set -eo pipefail; f="$(find /boot -maxdepth 1 -name 'config-6.8.0-*-generic' | sort -V | tail -1)"; if [ -n "$f" ]; then echo "$f"; exit 0; fi
+      v='{{ kernel_ubuntu_version }}'; [ -n "$v" ] || v="$(apt-cache madison linux-source-6.8.0 | awk '{print $3}' | sort -V | tail -1)"
+      [ -n "$v" ] || { echo "apt does not know Ubuntu's 6.8 kernel" >&2; exit 1; }
+      mkdir -p ubuntu; cd ubuntu; k=${v%.*}-generic; f="$PWD/config-$k"
+      if [ ! -s "$f" ]; then
+        apt-get -q download linux-modules-$k=$v >&2
+        dpkg-deb --fsys-tarfile linux-modules-${k}_${v}_amd64.deb | tar -xO ./boot/config-$k > "$f.new"; mv "$f.new" "$f"; rm -f linux-modules-${k}_${v}_amd64.deb; fi
+      echo "$f"
+  register: _base
+  changed_when: false

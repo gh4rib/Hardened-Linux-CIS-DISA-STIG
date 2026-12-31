@@ -1,0 +1,39 @@
+---
+- name: Look at the machine
+  ansible.builtin.import_tasks: probe.yml
+
+- name: QEMU, libvirt and tools, Rocky
+  ansible.builtin.dnf:
+    name: "{{ ['qemu-kvm', 'libvirt', 'virt-install', 'virt-viewer', 'edk2-ovmf', 'swtpm', 'swtpm-tools', 'guestfs-tools'] + (['virt-manager'] if hardening_profile == 'desktop' else []) }}"
+    state: present
+  when: ansible_facts.distribution == 'Rocky'
+
+- name: Services of libvirt, Rocky
+  ansible.builtin.systemd_service:
+    name: "virt{{ item }}d.socket"
+    state: started
+    enabled: true
+  loop: [qemu, network, nodedev, nwfilter, secret, storage, interface, proxy]
+  failed_when: false
+  when: ansible_facts.distribution == 'Rocky'
+
+- name: QEMU, libvirt and tools, Debian and Ubuntu
+  ansible.builtin.apt:
+    name: "{{ ['qemu-system-x86', 'qemu-utils', 'libvirt-daemon-system', 'libvirt-clients', 'virtinst', 'ovmf', 'swtpm', 'swtpm-tools'] + (['virt-manager'] if hardening_profile == 'desktop' else []) }}"
+    state: present
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Default network
+  ansible.builtin.shell:
+    cmd: "virsh -c qemu:///system net-autostart default; virsh -c qemu:///system net-start default 2>/dev/null; true"
+  changed_when: false
+
+- name: Can this host run VMs
+  ansible.builtin.command: virt-host-validate qemu
+  register: _validate
+  changed_when: false
+  failed_when: false
+
+- name: Result
+  ansible.builtin.debug:
+    msg: "{{ _validate.stdout_lines | default([]) + ['To manage VMs without a password, a user must be in the group libvirt. That equals root.' ~ (' Ubuntu adds users of the group sudo to it by itself, sudo gpasswd -d NAME libvirt removes one.' if hardening_id == 'ubuntu24' else '')] }}"

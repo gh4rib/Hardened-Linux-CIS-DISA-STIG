@@ -1,0 +1,144 @@
+---
+- name: Look at the machine
+  ansible.builtin.import_tasks: probe.yml
+
+- name: Was this playbook used here
+  ansible.builtin.stat:
+    path: "{{ hardening_state }}"
+  register: _state
+
+- name: Stop if not
+  ansible.builtin.assert:
+    that: _state.stat.exists
+    fail_msg: "{{ hardening_state }} does not exist, so there is nothing to undo"
+    quiet: true
+
+- name: LKRG
+  ansible.builtin.include_tasks: lkrg_off.yml
+
+- name: USBGuard
+  ansible.builtin.include_tasks: usbguard.yml
+  vars:
+    hardening_usbguard: false
+
+- name: Setuid rights, SIG control
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      while read -r f v; do if [ "$v" = unknown ]; then v=public; fi; control "$f" "$v"; done < {{ hardening_state }}/control.before
+      rm -f {{ hardening_state }}/control.before
+    removes: "{{ hardening_state }}/control.before"
+  changed_when: true
+
+- name: Setuid rights, dpkg-statoverride
+  ansible.builtin.shell:
+    cmd: "while read -r p; do dpkg-statoverride --remove $p >/dev/null 2>&1; done < {{ hardening_state }}/suid.ours; rm -f {{ hardening_state }}/suid.ours"
+    removes: "{{ hardening_state }}/suid.ours"
+  changed_when: true
+
+- name: File modes from before
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      rm -f /etc/tmpfiles.d/host-hardening-suid.conf
+      while read -r m o p; do if [ -e "$p" ] && [ "$(stat -c '%a %U:%G' "$p")" != "$m $o" ]; then chown "$o" "$p"; chmod "$m" "$p"; fi; done < {{ hardening_state }}/suid.before
+    removes: "{{ hardening_state }}/suid.before"
+  changed_when: true
+
+- name: Rocky
+  when: ansible_facts.distribution == 'Rocky'
+  block:
+    - name: File capabilities
+      ansible.builtin.include_tasks: caps_rocky.yml
+    - name: Lockout in PAM
+      ansible.builtin.shell:
+        cmd: "authselect disable-feature with-faillock >/dev/null; rm -f {{ hardening_state }}/faillock.ours"
+        removes: "{{ hardening_state }}/faillock.ours"
+      changed_when: true
+    - name: Authselect profile
+      ansible.builtin.include_tasks: authselect_back.yml
+    - name: Crypto policy
+      ansible.builtin.shell:
+        cmd: "update-crypto-policies --set \"$(cat {{ hardening_state }}/crypto-policy.before)\" && rm -f {{ hardening_state }}/crypto-policy.before"
+        removes: "{{ hardening_state }}/crypto-policy.before"
+      changed_when: true
+    - name: Boot arguments
+      ansible.builtin.include_tasks: boot_args_rocky.yml
+      vars:
+        boot_args_wanted: []
+    - name: Timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [dnf-automatic.timer, host-hardening-aide.timer]
+      failed_when: false
+
+- name: Debian and Ubuntu and Ubuntu, PAM
+  when: ansible_facts.os_family == 'Debian'
+  block:
+    - name: Lockout, passphrase policy and hash cost
+      ansible.builtin.shell:
+        cmd: |
+          pam-auth-update --package --remove faillock faillock_notify; pam-auth-update --disable passwdqc
+          rm -f /usr/share/pam-configs/faillock /usr/share/pam-configs/faillock_notify
+          sed -E -i 's/ rounds=[0-9]+//' /etc/pam.d/common-password
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      changed_when: true
+
+- name: Remove the files of this role
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/sysctl.d/zz-host-hardening.conf
+    - /etc/sysctl.d/80-hardened_malloc.conf
+    - /etc/modprobe.d/host-hardening.conf
+    - /etc/default/grub.d/99-host-hardening.cfg
+    - /etc/systemd/coredump.conf.d/host-hardening.conf
+    - /etc/security/limits.d/99-host-hardening.conf
+    - /etc/ssh/sshd_config.d/00-host-hardening.conf
+    - /etc/audit/rules.d/60-host-hardening.rules
+    - /etc/apt/apt.conf.d/52-host-hardening
+    - /etc/systemd/system/host-hardening-aide.service
+    - /etc/systemd/system/host-hardening-aide.timer
+    - /etc/systemd/system/sssd.service.d/host-hardening-malloc.conf
+    - /etc/systemd/system/pcsd.service.d/host-hardening-malloc.conf
+    - /etc/systemd/system/php-fpm.service.d/host-hardening-malloc.conf
+    - /etc/systemd/system/php8.4-fpm.service.d/host-hardening-malloc.conf
+    - /etc/systemd/system/php8.3-fpm.service.d/host-hardening-malloc.conf
+  notify: Reload units
+
+- name: Original files
+  ansible.builtin.include_tasks: restore_original.yml
+  vars:
+    restore:
+      - /etc/ld.so.preload
+      - /etc/issue
+      - /etc/issue.net
+      - /etc/security/faillock.conf
+      - /etc/dnf/automatic.conf
+      - /usr/share/pam-configs/passwdqc
+      - /etc/selinux/config
+
+- name: GRUB menu, Debian and Ubuntu
+  ansible.builtin.command: update-grub
+  changed_when: true
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Reload SSH
+  ansible.builtin.systemd_service:
+    name: "{{ hardening_ssh_unit }}"
+    state: reloaded
+  failed_when: false
+  when: hardening_host.has_sshd
+
+- name: Forget the notes
+  ansible.builtin.file:
+    path: "{{ hardening_state }}"
+    state: absent
+
+- name: What is next
+  ansible.builtin.debug:
+    msg: "Settings are back. Packages, repositories, the firewall and ansible-lockdown changes stay. Restart to finish."

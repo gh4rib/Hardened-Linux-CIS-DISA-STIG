@@ -1,0 +1,4 @@
+# {{ hardening_mark }}
+{% for path in hardening_suid_paths %}
+z {{ path }} 0755 root root -
+{% endfor %}

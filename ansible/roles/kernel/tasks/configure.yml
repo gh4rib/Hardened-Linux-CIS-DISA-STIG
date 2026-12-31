@@ -1,0 +1,77 @@
+---
+- name: Options
+  ansible.builtin.include_vars: options.yml
+
+- name: Shortcut for make      # an empty LOCALVERSION avoids a "+" in the version
+  ansible.builtin.copy:
+    content: |
+      #!/bin/sh
+      cc=gcc; if command -v ccache >/dev/null; then cc="ccache gcc"; fi
+      exec make -C "{{ kernel_src }}" O="{{ kernel_out }}" LOCALVERSION= CC="$cc" "$@"
+    dest: "{{ kernel_out }}/mk"
+    mode: "0755"
+
+- name: Write the configuration
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_out }}"
+    cmd: |
+      set -eo pipefail; stop() { echo "$*" >&2; exit 1; }
+      src="{{ kernel_src }}"; base="{{ kernel_config if kernel_config else _base.stdout }}"
+      cfg() { "$src/scripts/config" --file .config "$@"; }
+      opts() { local o a=(); for o in ${2//\// }; do a+=("$1" "$o"); done; cfg "${a[@]}"; }      # opts -e "A B/C": switch them on, -d: off
+      [ -s "$base" ] || stop "no base configuration: $base"
+      grep -qE '^CONFIG_(X86_64|64BIT)=y' "$base" || stop "$base is not an x86_64 kernel configuration"
+      [ -e include/generated/autoconf.h ] || rm -f include/config/auto.conf      # left behind by an interrupted build
+      cp "$base" .config; chmod u+w .config
+      # keys and certificates of the distribution are not in this source
+      cfg --set-str SYSTEM_TRUSTED_KEYS "" --set-str SYSTEM_REVOCATION_KEYS "" --set-str MODULE_SIG_KEY certs/signing_key.pem --set-str MODULE_SIG_HASH sha512 \
+        --set-str LOCALVERSION "{{ kernel_kv | regex_replace('^.*-hardened[0-9]+-', '-') }}" --set-str BUILD_SALT "{{ kernel_kv }}"
+      # an option that was a module in the base and cannot be one here would be dropped, with everything below it. Build it in instead
+      cp .config base.config; ./mk -s olddefconfig >/dev/null 2>config.log || { cat config.log >&2; stop "the base configuration cannot be used"; }
+      for o in $(sed -n "s/.*symbol value 'm' invalid for \([A-Z0-9_]*\)$/\1/p" config.log | grep -v '^ANDROID_' || true); do sed -i "s/^CONFIG_$o=m$/CONFIG_$o=y/" base.config; done
+      cp base.config .config; ./mk -s olddefconfig >/dev/null 2>&1
+      {% if kernel_modules == 'local' %}
+      [ -r /proc/modules ] || stop "kernel_modules=local reads the loaded modules, and this machine shows none. Use all"
+      { awk 'BEGIN{print "Module Size Used by"} NF{print $1, 1, 0}' /proc/modules; for o in {{ kernel_keep_modules }}; do echo "$o 1 0"; done; } > lsmod
+      (set +o pipefail; yes "" | ./mk -s LSMOD="$PWD/lsmod" localmodconfig >localmod.log 2>&1) || stop "localmodconfig failed, see $PWD/localmod.log"
+      {% endif %}
+      {% if kernel_variant == 'vm' %}
+      opts -d "{{ kernel_vm_off }}{{ ' UBUNTU_ODM_DRIVERS' if ansible_facts.distribution == 'Ubuntu' else '' }}"; opts -e "{{ kernel_vm_on }}"
+      n="$(grep -oE '^CONFIG_NET_VENDOR_[A-Z0-9_]+' .config | sed 's/CONFIG_//' | grep -vE '_(INTEL|AMAZON|GOOGLE|MICROSOFT|AMD|REALTEK)$' | tr '\n' ' ' || true)"; if [ -n "$n" ]; then opts -d "$n"; fi
+      {% endif %}
+      opts -e "{{ kernel_need_on }} {{ kernel_harden_on }} {{ kernel_system.lsm }}"; opts -d "{{ kernel_harden_off }}"
+      opts {{ '-e' if kernel_userns | bool else '-d' }} "USER_NS_UNPRIVILEGED OVERLAY_FS_UNPRIVILEGED"
+      {% if kernel_btf | bool %}
+      opts -e "DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES"; opts -d "DEBUG_INFO_NONE DEBUG_INFO_REDUCED DEBUG_INFO_SPLIT"
+      {% else %}
+      opts -d "DEBUG_INFO DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT DEBUG_INFO_DWARF4 DEBUG_INFO_DWARF5"; opts -e DEBUG_INFO_NONE
+      {% endif %}
+      ./mk -s olddefconfig >/dev/null
+  changed_when: true
+
+- name: Which options are missing
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_out }}"
+    cmd: |
+      missing() { for o in $1; do grep -qE "^CONFIG_(${o//\//|})=[ym]$" .config || printf '%s ' "$o"; done; echo; }
+      missing "{{ _must }}"; missing "{{ kernel_harden_on }}"; ./mk -s kernelrelease | tail -1
+      echo "$(grep -c '=y$' .config) built in, $(grep -c '=m$' .config) modules"
+  register: _options
+  changed_when: false
+  vars:
+    _must: >-
+      {{ kernel_need_on }} {{ kernel_system.lsm }} SLAB_CANARY SLAB_FREELIST_HARDENED INIT_ON_ALLOC_DEFAULT_ON HARDENED_USERCOPY STACKPROTECTOR_STRONG MODULE_SIG OVERLAY_FS
+      NF_TABLES HYPERV CPU_MITIGATIONS MITIGATION_RETPOLINE/RETPOLINE MITIGATION_PAGE_TABLE_ISOLATION/PAGE_TABLE_ISOLATION
+      {{ 'USER_NS_UNPRIVILEGED OVERLAY_FS_UNPRIVILEGED' if kernel_userns | bool else '' }}
+      {{ 'KVM KVM_INTEL KVM_AMD' if kernel_variant == 'host' else 'VIRTIO_PCI VIRTIO_BLK VIRTIO_NET' }}
+      {{ 'DEBUG_INFO_BTF' if kernel_btf | bool else '' }}
+
+- name: Nothing important may be missing
+  ansible.builtin.assert:
+    that:
+      - _options.stdout_lines[0] | trim == ''
+      - _options.stdout_lines[2] == kernel_kv
+    fail_msg: "Missing: {{ _options.stdout_lines[0] }}. Version: {{ _options.stdout_lines[2] }}, expected {{ kernel_kv }}"
+    success_msg: "{{ kernel_kv }}: {{ _options.stdout_lines[3] }}. Not in this series or not with this compiler: {{ _options.stdout_lines[1] | trim | default('nothing', true) }}"

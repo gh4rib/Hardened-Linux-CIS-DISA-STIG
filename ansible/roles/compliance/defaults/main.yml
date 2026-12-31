@@ -1,0 +1,3 @@
+benchmark: cis1            # cis1, cis2, on Rocky also stig, and for scap.yml also cui
+lockdown_apply: false      # false = audit only
+scap_dir: /var/lib/host-hardening-scap

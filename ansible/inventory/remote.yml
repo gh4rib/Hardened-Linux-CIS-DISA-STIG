@@ -1,0 +1,25 @@
+# Remote machines. Use it with: ansible-playbook -i inventory/remote.yml site.yml -K
+# Log in as a normal user with an SSH key and sudo, not as root.
+all:
+  vars:
+    ansible_user: admin
+    ansible_python_interpreter: /usr/bin/python3
+  children:
+    servers:
+      vars:
+        hardening_profile: server
+      hosts:
+        srv1.example.com:
+        srv2.example.com:
+          ansible_host: 192.0.2.12
+          ansible_port: 2222
+    desktops:
+      vars:
+        hardening_profile: desktop
+      hosts:
+        pc1.example.com:
+    guests:
+      vars:
+        hardening_profile: vm
+      hosts:
+        vm1.example.com:

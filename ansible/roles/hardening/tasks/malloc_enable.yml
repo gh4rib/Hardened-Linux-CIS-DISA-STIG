@@ -1,0 +1,65 @@
+---
+- name: Does the library load
+  ansible.builtin.command:
+    argv: [env, "LD_PRELOAD={{ hardening_malloc_lib }}", /bin/sh, -c, "grep -q libhardened_malloc /proc/$$/maps"]
+  changed_when: false
+  check_mode: false
+
+- name: Start script for programs that need the normal malloc
+  ansible.builtin.template:
+    src: preload.sh.j2
+    dest: "/usr/local/bin/{{ item.name }}"
+    mode: "0755"
+  loop:
+    - {name: glibc_malloc_run.sh, lib: "{{ hardening_libc }}"}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: It needs many memory maps      # the SIG package brings its own file
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.d/80-hardened_malloc.conf
+    regexp: '^vm\.max_map_count'
+    line: vm.max_map_count = 1048576
+    create: true
+    mode: "0644"
+  register: _maps
+
+- name: Load the setting
+  ansible.builtin.command: /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/80-hardened_malloc.conf
+  when: _maps is changed
+  changed_when: true
+
+- name: Which services with their own allocator are installed
+  ansible.builtin.command: "systemctl cat {{ item }}"
+  loop: "{{ hardening_malloc_optout }}"
+  register: _optout
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Folder for them
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    mode: "0755"
+  loop: "{{ _optout.results | default([]) | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: They keep the normal malloc
+  ansible.builtin.copy:
+    content: "[Service]\nEnvironment=LD_PRELOAD={{ hardening_libc }}\n"
+    dest: "/etc/systemd/system/{{ item }}.d/host-hardening-malloc.conf"
+    mode: "0644"
+  loop: "{{ _optout.results | default([]) | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+  notify: Reload units
+
+- name: Save the original file
+  ansible.builtin.include_tasks: keep_original.yml
+  vars:
+    keep: [/etc/ld.so.preload]
+
+- name: Turn it on      # only root can read the file with scope "root", so only programs of root use it
+  ansible.builtin.copy:
+    content: "{{ hardening_malloc_lib }}\n"
+    dest: /etc/ld.so.preload
+    mode: "{{ '0644' if hardening_malloc == 'all' else '0600' }}"
+  notify: Restart needed

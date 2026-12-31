@@ -1,0 +1,20 @@
+---
+# Result: hardening_suid_paths, the real paths of hardening_suid_names on this machine
+- name: Find the programs
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      for f in {{ hardening_suid_names | join(' ') }}; do for d in /usr/bin /usr/sbin; do
+        if [ -f $d/$f ] && [ ! -L $d/$f ]; then readlink -f $d/$f; fi; done; done | sort -u
+  register: _suid
+  changed_when: false
+  check_mode: false
+
+- name: Keep the list
+  ansible.builtin.set_fact:
+    hardening_suid_paths: "{{ _suid.stdout_lines if hardening_restrict_suid | bool else [] }}"
+
+- name: File modes before the first change
+  ansible.builtin.shell:
+    cmd: find /usr -xdev -type f -perm /6000 -printf '%m %U:%G %p\n' > {{ hardening_state }}/suid.before
+    creates: "{{ hardening_state }}/suid.before"

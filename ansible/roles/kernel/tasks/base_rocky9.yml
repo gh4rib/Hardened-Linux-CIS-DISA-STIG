@@ -1,0 +1,68 @@
+---
+- name: Configuration of ELRepo's kernel-lt, fixed to one commit
+  when: kernel_base == 'elrepo'
+  block:
+    - name: Get it from GitHub and check it
+      ansible.builtin.shell:
+        cmd: |
+          set -e; out="{{ kernel_dir }}/config-elrepo-lt"; sum="{{ kernel_elrepo_sha256 }}  $out"
+          if echo "$sum" | sha256sum -c --status 2>/dev/null; then echo here; exit 0; fi
+          [ -d "{{ kernel_dir }}/elrepo" ] || git init -q "{{ kernel_dir }}/elrepo"
+          cd "{{ kernel_dir }}/elrepo"; git fetch -q --depth 1 https://github.com/elrepo/kernel {{ kernel_elrepo_commit }}
+          git show {{ kernel_elrepo_commit }}:{{ kernel_elrepo_file }} > "$out"
+          echo "$sum" | sha256sum -c --status || { echo "this is not the expected file" >&2; exit 1; }
+      register: _elrepo_config
+      changed_when: "'here' not in _elrepo_config.stdout"
+      retries: 3
+      delay: 5
+      until: _elrepo_config is success
+
+# The LTS repository of SIG/Kernel has no kernel to install for x86_64, only the source package of 6.1.31 from 2023.
+# So only its configuration is used. The code is always the newest linux-hardened release of the same 6.1 series.
+- name: Configuration of Rocky SIG/Kernel
+  when: kernel_base == 'sig'
+  block:
+    - name: SIG repositories
+      become: true
+      ansible.builtin.dnf:
+        name: [rocky-release-security, rocky-release-kernel]
+        state: present
+
+    - name: LTS on, mainline off
+      become: true
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -e; ids() { sed -n 's/^\[\(.*\)\][[:space:]]*$/\1/p' "$1"; }
+          lts="$(find /etc/yum.repos.d -maxdepth 1 -iname 'Rocky-SIG-Kernel-lts.repo' | head -1)"; main="$(find /etc/yum.repos.d -maxdepth 1 -iname 'Rocky-SIG-Kernel-mainline.repo' | head -1)"
+          [ -n "$lts" ] || { echo "rocky-release-kernel brought no Rocky-SIG-Kernel-lts.repo" >&2; exit 1; }
+          b="$(cat /etc/yum.repos.d/*.repo | sha256sum)"
+          for i in $(ids "$lts" | grep -viE 'debug|source|src'); do dnf -q config-manager --set-enabled "$i"; done
+          if [ -n "$main" ]; then for i in $(ids "$main"); do dnf -q config-manager --set-disabled "$i"; done; fi
+          if [ "$b" != "$(cat /etc/yum.repos.d/*.repo | sha256sum)" ]; then echo changed; fi
+      register: _sig_repos
+      changed_when: "'changed' in _sig_repos.stdout"
+
+    - name: Get the source package, about 140 MB, check its signature and take the configuration out
+      ansible.builtin.shell:
+        executable: /bin/bash
+        creates: "{{ kernel_dir }}/config-sig-lts"
+        cmd: |
+          set -e; stop() { echo "$*" >&2; exit 1; }
+          d="{{ kernel_dir }}/sig"; pkg={{ kernel_sig_package }}; lts="$(find /etc/yum.repos.d -maxdepth 1 -iname 'Rocky-SIG-Kernel-lts.repo' | head -1)"
+          id="$(sed -n 's/^\[\(.*\)\][[:space:]]*$/\1/p' "$lts" | grep -iE 'source|src' | head -1)"; [ -n "$id" ] || stop "$lts has no source repository"
+          rm -rf "$d"; mkdir -p "$d/db"
+          dnf -y download --source --disablerepo='*' --enablerepo="$id" --destdir "$d" $pkg || stop "cannot download $pkg from $id"
+          rpm="$(find "$d" -name "$pkg-*.src.rpm" | head -1)"; [ -n "$rpm" ] || stop "$id has no source package $pkg"
+          # Rocky's own key, in a separate database, so that nothing on the system changes
+          key="$(sed -n 's#^gpgkey[[:space:]]*=[[:space:]]*file://\([^[:space:]]*\).*#\1#p' "$lts" | head -1)"; [ -s "$key" ] || stop "no SIG signing key on this system"
+          rpmkeys --dbpath "$d/db" --import "$key"
+          LC_ALL=C rpmkeys --dbpath "$d/db" -K "$rpm" | grep -E 'signatures OK$' >/dev/null || stop "the signature of the source package is not valid"
+          cd "$d"; rpm2cpio "$rpm" | cpio -idm --quiet '*.config'
+          c="$(find "$d" -name '*x86_64*.config' | grep -viE 'debug|rt|gcov|kasan' | sort | awk '/rhel/{r=$0} !/rhel|fedora/{p=$0} /fedora/{f=$0} END{print r?r:(p?p:f)}')"
+          [ -s "$c" ] || stop "no x86_64 configuration inside the source package"
+          cp "$c" "{{ kernel_dir }}/config-sig-lts"; cd /; rm -rf "$d"
+
+- name: Which one is used
+  ansible.builtin.set_fact:
+    _base: {stdout: "{{ kernel_dir }}/config-{{ 'sig-lts' if kernel_base == 'sig' else 'elrepo-lt' }}"}

@@ -1,0 +1,33 @@
+---
+# Result: kernel_kv and kernel_files, the packages on kernel_source_host
+- name: Did the building machine take part in this run
+  ansible.builtin.assert:
+    that:
+      - hostvars[kernel_source_host].kernel_dir is defined
+      - hostvars[kernel_source_host].ansible_facts.distribution == ansible_facts.distribution
+      - hostvars[kernel_source_host].ansible_facts.distribution_major_version == ansible_facts.distribution_major_version
+    fail_msg: "{{ kernel_source_host }} must be part of this run (check --limit), and must have the same system as {{ inventory_hostname }}"
+    quiet: true
+
+- name: Find the packages
+  delegate_to: "{{ kernel_source_host }}"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      cd "{{ hostvars[kernel_source_host].kernel_dir }}/packages" 2>/dev/null || { echo "nothing is built yet on {{ kernel_source_host }}" >&2; exit 1; }
+      kv='{{ kernel_version }}'; if [ -z "$kv" ]; then kv="$(find . -name '*.kv' -printf '%T@ %f\n' | sort -n | tail -1 | sed 's/^[^ ]* //; s/\.kv$//')"; fi
+      if [ -z "$kv" ] || [ ! -e "$kv.kv" ]; then echo "no packages of ${kv:-any kernel} in $PWD on {{ kernel_source_host }}" >&2; exit 1; fi
+      echo "$kv"
+      {% if kernel_rocky | bool %}
+      r="$(cat "$kv.kv")"; ls "$PWD/kernel-hardened-$r.x86_64.rpm" "$PWD/kernel-hardened-devel-$r.x86_64.rpm"
+      {% else %}
+      ls "$PWD/linux-headers-${kv}"_*.deb "$PWD/linux-image-${kv}"_*.deb
+      {% endif %}
+  register: _found
+  changed_when: false
+  check_mode: false
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    kernel_kv: "{{ _found.stdout_lines[0] }}"
+    kernel_files: "{{ _found.stdout_lines[1:] }}"

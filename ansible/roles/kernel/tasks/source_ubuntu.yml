@@ -1,0 +1,82 @@
+---
+# Ubuntu's own kernel source, checked by apt, plus the patch of anthraxx for 6.8.12, checked with his signature.
+- name: Folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ kernel_dir }}/ubuntu"
+    - "{{ kernel_dir }}/gnupg"
+
+- name: Key of anthraxx
+  ansible.builtin.copy:
+    src: anthraxx.asc
+    dest: "{{ kernel_dir }}/gnupg/anthraxx.asc"
+    mode: "0600"
+
+- name: Changes that make the patch fit Ubuntu's source
+  ansible.builtin.copy:
+    src: ubuntu-6.8-adapt.diff
+    dest: "{{ kernel_dir }}/ubuntu/adapt.diff"
+    mode: "0644"
+
+- name: Patch and its signature      # curl, because get_url of Ansible 2.14 does not work with the Python 3.12 of Ubuntu
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_dir }}/ubuntu"
+    cmd: |
+      p=linux-hardened-{{ kernel_release }}.patch; ok() { sha256sum -c --status <<<"{{ kernel_ubuntu_patch_sha256 }}  $p" 2>/dev/null; }
+      if ok && [ -s $p.sig ]; then echo here; exit 0; fi
+      for f in $p $p.sig; do curl -fsSL --connect-timeout 20 -o $f {{ kernel_hardened_url }}/releases/download/{{ kernel_release }}/$f || exit 1; done
+      ok || { echo "wrong checksum of $p" >&2; exit 1; }
+  register: _patch
+  changed_when: "'here' not in _patch.stdout"
+  retries: 5
+  delay: 5
+  until: _patch is success
+
+- name: Is the patch signed by anthraxx
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_dir }}/ubuntu"
+    cmd: |
+      export GNUPGHOME="{{ kernel_dir }}/gnupg" LC_ALL=C; p=linux-hardened-{{ kernel_release }}.patch
+      gpg --batch -q --import "$GNUPGHOME/anthraxx.asc" 2>/dev/null || { echo "cannot read the key" >&2; exit 1; }
+      out="$(gpg --batch --status-fd 1 --verify $p.sig $p 2>/dev/null)"
+      grep -qE '^\[GNUPG:\] VALIDSIG .* {{ kernel_key_fingerprint }}$' <<<"$out" || { echo "the signature is NOT valid, do not use this patch" >&2; exit 1; }
+  changed_when: false
+
+- name: Source of Ubuntu, about 360 MB, and the patch      # -F0: every place matches exactly. -F1: all but one line at the edge, then the places are shown
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_dir }}/ubuntu"
+    cmd: |
+      set -eo pipefail; stop() { echo "$*" >&2; exit 1; }
+      v={{ kernel_ubuntu_version }}; abi=${v#*-}; abi=${abi%.*}; p=linux-hardened-{{ kernel_release }}.patch; src="{{ kernel_src }}"
+      patch -s -F0 -o $p.ubuntu $p adapt.diff || stop "the changes do not fit the patch"
+      mark="$(sha256sum < $p.ubuntu)"; if [ "$(cat "$src/.hardened" 2>/dev/null || true)" = "$mark" ]; then echo here; exit 0; fi
+      deb=linux-source-6.8.0_${v}_all.deb; [ -s $deb ] || apt-get -q download linux-source-6.8.0=$v >&2 || stop "apt cannot download linux-source-6.8.0=$v"
+      rm -rf "$src"; mkdir -p "$src"
+      dpkg-deb --fsys-tarfile $deb | tar -xO ./usr/src/linux-source-6.8.0/linux-source-6.8.0.tar.bz2 | tar -xj -C "$src" --strip-components=1
+      fuzz=""; for f in 0 1; do if patch -d "$src" -p1 -f --dry-run -F$f < $p.ubuntu > patch-$v.log 2>&1; then fuzz=$f; break; fi; done
+      if [ -z "$fuzz" ]; then
+        { grep -E '^checking|FAILED|No file' patch-$v.log | grep -B1 -E 'FAILED|No file' || true; } | head -20 >&2; rm -rf "$src"
+        stop "Ubuntu changed its source at these places, the patch does not fit $v any more. Use an older source, -e kernel_ubuntu_source=6.8.0-163.163 was tested, or a long-term kernel, -e kernel_series=6.6"; fi
+      patch -d "$src" -p1 -f -F$fuzz --no-backup-if-mismatch < $p.ubuntu > patch-$v.log
+      { grep -E '^patching|with fuzz' patch-$v.log | grep -B1 'with fuzz' || true; } | sed 's/^/look at: /'
+      sed -i "s/^EXTRAVERSION = -\(hardened[0-9]*\)$/EXTRAVERSION = -$abi-\1/" "$src/Makefile"
+      rm -f $deb; echo "$mark" > "$src/.hardened"
+  register: _ub_src
+  changed_when: "'here' not in _ub_src.stdout"
+
+- name: Places where Ubuntu changed a line next to the patch, please look at them
+  ansible.builtin.debug:
+    msg: "{{ _ub_src.stdout_lines }}"
+  when: "'look at' in _ub_src.stdout"
+
+- name: Folder of the build
+  ansible.builtin.file:
+    path: "{{ kernel_out }}"
+    state: directory
+    mode: "0755"

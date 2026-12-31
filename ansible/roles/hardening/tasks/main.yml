@@ -1,0 +1,64 @@
+---
+- name: Look at the machine
+  ansible.builtin.import_tasks: probe.yml
+
+- name: Check that this can work
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Repositories and packages, Rocky
+  ansible.builtin.include_tasks: packages_rocky.yml
+  when: ansible_facts.distribution == 'Rocky'
+
+- name: Repositories and packages, Debian and Ubuntu
+  ansible.builtin.include_tasks: packages_debian.yml
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Look again, the packages may have brought an SSH server
+  ansible.builtin.include_tasks: probe.yml
+
+- name: SELinux or AppArmor, crypto policy
+  ansible.builtin.include_tasks: mac.yml
+
+- name: Kernel settings
+  ansible.builtin.include_tasks: kernel.yml
+
+- name: Core dumps
+  ansible.builtin.include_tasks: coredumps.yml
+
+- name: Privileged helper programs
+  ansible.builtin.include_tasks:
+    file: "suid_{{ 'debian' if ansible_facts.os_family == 'Debian' else hardening_id }}.yml"
+
+- name: Passwords and lockout
+  ansible.builtin.include_tasks:
+    file: "pam_{{ 'debian' if ansible_facts.os_family == 'Debian' else 'rocky' }}.yml"
+
+- name: Login banner
+  ansible.builtin.include_tasks: banner.yml
+
+- name: SSH server
+  ansible.builtin.include_tasks: ssh.yml
+
+- name: Firewall
+  ansible.builtin.include_tasks: firewall.yml
+  when: hardening_firewall | bool
+
+- name: Audit rules
+  ansible.builtin.include_tasks: audit.yml
+
+- name: Automatic security updates
+  ansible.builtin.include_tasks: updates.yml
+
+- name: USBGuard
+  ansible.builtin.include_tasks: usbguard.yml
+
+- name: Hardened_malloc
+  ansible.builtin.include_tasks: malloc.yml
+
+- name: LKRG
+  ansible.builtin.include_tasks: lkrg.yml
+
+- name: Show what is left to do
+  ansible.builtin.debug:
+    msg: "{{ hardening_notes }}"
+  when: hardening_notes | length > 0

@@ -1,0 +1,26 @@
+---
+- name: Folder
+  ansible.builtin.file:
+    path: /etc/systemd/coredump.conf.d
+    state: directory
+    mode: "0755"
+  when: not hardening_coredumps | bool
+
+- name: Core dumps off
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {dest: /etc/systemd/coredump.conf.d/host-hardening.conf, content: "[Coredump]\nStorage=none\nProcessSizeMax=0\n"}
+    - {dest: /etc/security/limits.d/99-host-hardening.conf, content: "* hard core 0\nroot hard core 0\n"}
+  loop_control:
+    label: "{{ item.dest }}"
+  when: not hardening_coredumps | bool
+
+- name: Core dumps allowed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/systemd/coredump.conf.d/host-hardening.conf, /etc/security/limits.d/99-host-hardening.conf]
+  when: hardening_coredumps | bool

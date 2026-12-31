@@ -1,0 +1,49 @@
+---
+- name: Look at the machine
+  ansible.builtin.import_tasks: probe.yml
+
+- name: Create the baseline, this takes some minutes
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -e
+      {% if ansible_facts.distribution == 'Rocky' %}
+      aide --init && mv -f /var/lib/aide/aide.db.new.gz {{ hardening_aide_db }}
+      {% else %}
+      aideinit -y -f; [ -e {{ hardening_aide_db }} ] || cp /var/lib/aide/aide.db.new {{ hardening_aide_db }}
+      {% endif %}
+  changed_when: true
+
+- name: Daily check, Rocky
+  when: ansible_facts.distribution == 'Rocky'
+  block:
+    - name: Units
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+      loop:
+        - {name: host-hardening-aide.service, content: "[Unit]\nDescription=AIDE check\n[Service]\nType=oneshot\nExecStart=/usr/sbin/aide --check\n"}
+        - {name: host-hardening-aide.timer, content: "[Unit]\nDescription=Daily AIDE check\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n[Install]\nWantedBy=timers.target\n"}
+      loop_control:
+        label: "{{ item.name }}"
+    - name: Timer
+      ansible.builtin.systemd_service:
+        name: host-hardening-aide.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+
+- name: Daily check, Debian and Ubuntu
+  ansible.builtin.systemd_service:
+    name: dailyaidecheck.timer
+    state: started
+    enabled: true
+  failed_when: false
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Keep a copy of the baseline on your computer
+  ansible.builtin.fetch:
+    src: "{{ hardening_aide_db }}"
+    dest: "{{ playbook_dir }}/reports/{{ inventory_hostname }}/"
+    flat: true

@@ -1,0 +1,6 @@
+---
+- name: Configuration of the newest Rocky kernel on this machine
+  ansible.builtin.shell:
+    cmd: "find /boot /lib/modules -maxdepth 2 \\( -name 'config-6.12.0-*.el10*' -o -path '/lib/modules/6.12.0-*.el10*/config' \\) 2>/dev/null | sort -V | tail -1 | grep ."
+  register: _base
+  changed_when: false

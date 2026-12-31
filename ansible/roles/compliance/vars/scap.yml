@@ -1,0 +1,149 @@
+# Rules that OpenSCAP skips. They do not fit, or they would break what this machine is used for.
+scap_profiles:
+  server: {cis1: cis_server_l1, cis2: cis, stig: stig, cui: cui}
+  desktop: {cis1: cis_workstation_l1, cis2: cis_workstation_l2, stig: stig_gui, cui: cui}
+  debian_server: {cis1: cis_level1_server, cis2: cis_level2_server}
+  debian_desktop: {cis1: cis_level1_workstation, cis2: cis_level2_workstation}
+  ubuntu_server: {cis1: cis_level1_server, cis2: cis_level2_server, stig: stig}
+  ubuntu_desktop: {cis1: cis_level1_workstation, cis2: cis_level2_workstation, stig: stig}
+scap_side: "{{ {'debian13': 'debian_', 'ubuntu24': 'ubuntu_'}[hardening_id] | default('') ~ ('desktop' if hardening_profile == 'desktop' else 'server') }}"
+scap_profile: "{{ scap_profiles[scap_side][benchmark] | default('') }}"
+
+# only for US government systems and FIPS mode
+scap_dod:
+  - sysctl_crypto_fips_enabled
+  - is_fips_mode_enabled
+  - aide_use_fips_hashes
+  - configure_crypto_policy
+  - crypto_policy_not_overridden
+  - configure_bind_crypto_policy
+  - harden_sshd_ciphers_openssh_conf_crypto_policy
+  - harden_sshd_ciphers_opensshserver_conf_crypto_policy
+  - harden_sshd_macs_openssh_conf_crypto_policy
+  - harden_sshd_macs_opensshserver_conf_crypto_policy
+
+# smart cards, remote log servers, banners with a fixed text, a second firewall
+scap_always:
+  - install_smartcard_packages
+  - sssd_enable_smartcards
+  - sssd_enable_certmap
+  - sssd_enable_user_cert
+  - sssd_has_trust_anchor
+  - sssd_certification_path_trust_anchor
+  - sssd_certificate_verification
+  - smartcard_pam_enabled
+  - smartcard_configure_ca
+  - smartcard_configure_cert_checking
+  - smartcard_configure_crl
+  - dconf_gnome_lock_screen_on_smartcard_removal
+  - rsyslog_remote_loghost
+  - systemd_journal_upload_url
+  - systemd_journal_upload_server_tls
+  - auditd_offload_logs
+  - aide_build_database
+  - auditd_data_disk_full_action
+  - auditd_data_disk_error_action
+  - auditd_data_disk_full_action_stig
+  - auditd_data_disk_error_action_stig
+  - auditd_data_retention_admin_space_left_action
+  - banner_etc_issue
+  - banner_etc_issue_net
+  - banner_etc_profiled_ssh_confirm
+  - dconf_gnome_banner_enabled
+  - dconf_gnome_login_banner_text
+  - sshd_enable_warning_banner
+  - sshd_enable_warning_banner_net
+  - ensure_redhat_gpgkey_installed
+  - installed_OS_is_vendor_supported
+  - package_fapolicyd_installed
+  - service_fapolicyd_enabled
+  - fapolicy_default_deny
+  - sysctl_net_ipv4_conf_all_rp_filter
+  - package_ufw_removed
+  - package_nftables_installed
+  - service_nftables_enabled
+  - set_nftables_table
+  - set_nftables_base_chain
+  - set_nftables_loopback_traffic
+  - nftables_ensure_default_deny_policy
+  - nftables_rules_permanent
+
+scap_usbguard:
+  - package_usbguard_installed
+  - service_usbguard_enabled
+  - usbguard_generate_policy
+  - configure_usbguard_auditbackend
+
+scap_desktop:
+  - kernel_module_squashfs_disabled
+  - kernel_module_udf_disabled
+  - wireless_disable_interfaces
+  - xwayland_disabled
+  - service_avahi-daemon_disabled
+  - service_cups_disabled
+  - package_cups_removed
+  - package_avahi_removed
+  - package_rsync_removed
+  - package_tuned_removed
+  - dconf_gnome_disable_automount
+  - dconf_gnome_disable_restart_shutdown
+
+# containers and virtual machines need forwarding
+scap_forward:
+  - sysctl_net_ipv4_ip_forward
+  - sysctl_net_ipv4_conf_all_forwarding
+  - sysctl_net_ipv4_conf_default_forwarding
+  - sysctl_net_ipv6_conf_all_forwarding
+  - sysctl_net_ipv6_conf_default_forwarding
+  - set_ufw_default_rule
+
+scap_containers:
+  - kernel_module_overlayfs_disabled
+  - mount_option_home_noexec
+
+scap_userns:
+  - sysctl_user_max_user_namespaces
+  - sysctl_user_max_user_namespaces_no_remediation
+
+# passwdqc does this job
+scap_pwquality:
+  - accounts_password_pam_pwquality_enabled
+  - accounts_password_pam_pwquality_password_auth
+  - accounts_password_pam_pwquality_system_auth
+  - accounts_password_pam_pwquality_retry
+  - package_pam_pwquality_installed
+  - accounts_password_pam_minlen
+  - accounts_password_pam_minclass
+  - accounts_password_pam_dcredit
+  - accounts_password_pam_dictcheck
+  - accounts_password_pam_difok
+  - accounts_password_pam_enforce_local
+  - accounts_password_pam_enforce_root
+  - accounts_password_pam_enforcing
+  - accounts_password_pam_lcredit
+  - accounts_password_pam_ucredit
+  - accounts_password_pam_ocredit
+  - accounts_password_pam_maxclassrepeat
+  - accounts_password_pam_maxrepeat
+  - accounts_password_pam_maxsequence
+  - accounts_password_pam_retry
+
+scap_skip: >-
+  {{ scap_always
+     + ([] if hardening_host.fips else scap_dod)
+     + ([] if hardening_usbguard | bool else scap_usbguard)
+     + (scap_desktop if hardening_profile == 'desktop' else [])
+     + (scap_forward if hardening_containers | bool or hardening_running_vms != 'none' else [])
+     + (scap_containers if hardening_containers | bool else [])
+     + (scap_userns if hardening_user_namespaces | bool else [])
+     + ([] if hardening_block_usb_storage | bool else ['kernel_module_usb-storage_disabled'])
+     + ([] if hardening_block_bluetooth | bool else ['kernel_module_bluetooth_disabled', 'service_bluetooth_disabled'])
+     + (['sshd_disable_forwarding'] if hardening_forwarding == 'yes' else [])
+     + ([] if hardening_crypto_policy == 'keep' else ['configure_custom_crypto_policy_cis'])
+     + (scap_pwquality if hardening_passwdqc | bool else []) }}
+
+# Debian 13 and Ubuntu 24.04: their own ssg packages are too old, so the data comes from the release of the project itself
+scap_ssg_version: "0.1.83"
+scap_ssg_sha512: 3e21457ece7c922204e30c4f03306b7c6d9db1dd1f616335927f3b366e217f80c7ef96ca143c6683883c7837fa9f9ce96983840c7fc229ad943614468739c5b1
+scap_ssg_name: "{{ 'ubuntu2404' if hardening_id == 'ubuntu24' else 'debian13' }}"
+scap_ssg_file: "{{ scap_dir }}/ssg-{{ scap_ssg_name }}-{{ scap_ssg_version }}-ds.xml"

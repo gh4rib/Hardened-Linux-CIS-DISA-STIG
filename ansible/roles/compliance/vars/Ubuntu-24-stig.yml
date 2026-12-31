@@ -1,0 +1,61 @@
+# Variables for the role UBUNTU24-STIG, worked out from the settings of this project, so that the role does not break what the machine needs.
+# Your own values: put them into a file and add -e @my-lockdown.yml. They win over these.
+skip_reboot: true
+
+# Nothing that is known to break running systems
+ubtu24stig_disruption_high: false
+
+# A remote log server, smart cards, the lockout that only an administrator can end, banners and time servers of the US government.
+# GRUB password: use tools.yml -e tool=grub_password instead
+ubtu24stig_100450: false
+ubtu24stig_100900: false
+ubtu24stig_100910: false
+ubtu24stig_102000: false
+ubtu24stig_200610: false
+ubtu24stig_200640: false
+ubtu24stig_200650: false
+ubtu24stig_200660: false
+ubtu24stig_200680: false
+ubtu24stig_600160: false
+
+# With its default value this rule creates a user "vagrant" with sudo rights
+ubtu24stig_600130: false
+
+# Containers and virtual machines need forwarding
+ubtu24stig_system_is_router: "{{ hardening_containers | bool or hardening_running_vms != 'none' }}"
+
+# A desktop keeps Wi-Fi and automounting, and does not get an SSH server
+ubtu24stig_600230: "{{ hardening_profile != 'desktop' }}"
+ubtu24stig_200040: "{{ hardening_profile != 'desktop' }}"
+ubtu24stig_100800: "{{ hardening_profile != 'desktop' }}"
+ubtu24stig_100810: "{{ hardening_profile != 'desktop' }}"
+
+# The same choices as in the hardening role
+ubtu24stig_300039: "{{ hardening_block_usb_storage | bool }}"
+ubtu24stig_100100: "{{ hardening_aide | bool }}"
+ubtu24stig_100110: "{{ hardening_aide | bool }}"
+ubtu24stig_100120: "{{ hardening_aide | bool }}"
+ubtu24stig_100130: "{{ hardening_aide | bool }}"
+ubtu24stig_909890: "{{ hardening_aide | bool }}"
+
+# passwdqc checks the passphrases
+ubtu24stig_300014: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_300016: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_400260: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_400270: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_400280: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_400290: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_400320: "{{ not hardening_passwdqc | bool }}"
+ubtu24stig_400330: "{{ not hardening_passwdqc | bool }}"
+
+# Cloud images: without passwordless sudo nobody could become root
+ubtu24stig_300020: "{{ hardening_host.admin_has_password }}"
+
+# FIPS rules only on a FIPS system. The SSH rules would also remove the post-quantum key exchange
+ubtu24stig_600030: "{{ hardening_host.fips }}"
+ubtu24stig_400400: "{{ hardening_host.fips }}"
+ubtu24stig_100820: "{{ hardening_host.fips }}"
+ubtu24stig_100830: "{{ hardening_host.fips }}"
+ubtu24stig_100840: "{{ hardening_host.fips }}"
+ubtu24stig_100850: "{{ hardening_host.fips }}"
+ubtu24stig_100860: "{{ hardening_host.fips }}"

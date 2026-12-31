@@ -1,0 +1,13 @@
+---
+- name: Newuidmap and newgidmap need their file capability      # rpm knows the original value
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      for p in /usr/bin/newuidmap /usr/bin/newgidmap; do
+        if [ -e $p ] && [ -z "$(getcap $p 2>/dev/null)" ]; then
+          rpm --setcaps "$(rpm -qf $p)" >/dev/null 2>&1 || true
+          if [ -n "$(getcap $p)" ]; then echo "changed $p"; else echo "MISSING $p: dnf reinstall shadow-utils"; fi
+        fi
+      done
+  register: _caps
+  changed_when: "'changed' in _caps.stdout"

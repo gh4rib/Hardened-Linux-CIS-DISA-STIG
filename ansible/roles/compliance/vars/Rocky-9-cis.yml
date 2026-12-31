@@ -1,0 +1,62 @@
+# Variables for the role RHEL9-CIS, worked out from the settings of this project, so that the role does not break what the machine needs.
+# Your own values: put them into a file and add -e @my-lockdown.yml. They win over these.
+skip_reboot: true
+
+# Level, and nothing that is known to break running systems
+rhel9cis_level_2: "{{ benchmark != 'cis1' }}"
+rhel9cis_disruption_high: false
+
+# GRUB password: use tools.yml -e tool=grub_password instead
+rhel9cis_rule_1_4_1: false
+
+# Containers and virtual machines need forwarding
+rhel9cis_is_router: "{{ hardening_containers | bool or hardening_running_vms != 'none' }}"
+
+# A desktop keeps its graphical login, printing, network discovery and Wi-Fi
+rhel9cis_rule_1_8_1: "{{ hardening_profile != 'desktop' }}"
+rhel9cis_rule_2_1_2: "{{ hardening_profile != 'desktop' }}"
+rhel9cis_rule_2_1_11: "{{ hardening_profile != 'desktop' }}"
+rhel9cis_rule_2_1_20: "{{ hardening_profile != 'desktop' }}"
+rhel9cis_rule_3_1_2: "{{ hardening_profile != 'desktop' }}"
+
+# The same choices as in the hardening role
+rhel9cis_rule_1_1_1_8: "{{ hardening_block_usb_storage | bool }}"
+rhel9cis_rule_3_1_3: "{{ hardening_block_bluetooth | bool }}"
+rhel9cis_rule_5_1_10: "{{ hardening_forwarding == 'no' }}"
+rhel9cis_config_aide: "{{ hardening_aide | bool }}"
+rhel9cis_crypto_policy_ansiblemanaged: "{{ hardening_crypto_policy == 'keep' }}"
+
+# Cloud images: without passwordless sudo nobody could become root
+rhel9cis_rule_5_2_4: "{{ hardening_host.admin_has_password }}"
+
+# Only these users may log in with SSH
+rhel9cis_sshd_allowusers: "{{ (hardening_host.admins + ([ansible_facts.env.SUDO_USER] if ansible_facts.env.SUDO_USER is defined and ansible_facts.env.SUDO_USER != 'root' else [])) | unique | join(' ') }}"
+
+# Passphrases and lockout are done by the hardening role. The benchmark would put a second set next to it
+rhel9cis_allow_authselect_updates: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_authselect_custom_profile_name: cis_rocky      # the role stops when it finds its own example name
+rhel9cis_rule_5_3_1_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_1_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_1_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_2_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_2_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_2_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_2_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_2_5: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_1_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_1_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_1_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_5: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_6: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_2_7: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_3_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_3_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_3_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_4_1: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_4_2: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_4_3: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"
+rhel9cis_rule_5_3_3_4_4: "{{ not (hardening_passwdqc | bool or hardening_faillock | bool) }}"

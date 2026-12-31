@@ -1,0 +1,35 @@
+---
+- name: Hardened_malloc on
+  when: hardening_malloc_on | bool
+  block:
+    - name: Build it, Rocky 10 and Debian 13
+      ansible.builtin.include_tasks: malloc_build.yml
+      when: hardening_id != 'rocky9'
+
+    - name: Is the library here
+      ansible.builtin.stat:
+        path: "{{ hardening_malloc_lib }}"
+      register: _hm
+
+    - name: Note that it is missing
+      ansible.builtin.set_fact:
+        hardening_notes: "{{ hardening_notes + ['hardened_malloc is not installed (' ~ hardening_malloc_lib ~ ' is missing), so it was skipped.'] }}"
+      when: not _hm.stat.exists
+
+    - name: Use it
+      ansible.builtin.include_tasks: malloc_enable.yml
+      when: _hm.stat.exists
+
+- name: Hardened_malloc off
+  when: not hardening_malloc_on | bool
+  block:
+    - name: Remove the settings
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ ['/etc/sysctl.d/80-hardened_malloc.conf'] + hardening_malloc_optout | map('regex_replace', '^(.*)$', '/etc/systemd/system/\\1.d/host-hardening-malloc.conf') | list }}"
+      notify: Reload units
+    - name: Original preload file
+      ansible.builtin.include_tasks: restore_original.yml
+      vars:
+        restore: [/etc/ld.so.preload]

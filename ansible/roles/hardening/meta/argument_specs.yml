@@ -1,0 +1,34 @@
+argument_specs:
+  main:
+    short_description: Harden Rocky Linux 9, Rocky Linux 10, Debian 13 or Ubuntu 24.04
+    options:
+      hardening_profile: {type: str, choices: [server, desktop, vm], default: server}
+      hardening_hypervisor: {type: str, choices: [auto, none, kvm, mixed]}
+      hardening_containers: {type: bool}
+      hardening_user_namespaces: {type: bool}
+      hardening_kernel: {type: bool}
+      hardening_nosmt: {type: bool}
+      hardening_panic_on_oops: {type: bool}
+      hardening_extra_boot_args: {type: list, elements: str}
+      hardening_block_usb_storage: {type: bool}
+      hardening_block_bluetooth: {type: bool}
+      hardening_coredumps: {type: bool}
+      hardening_lkrg: {type: str, choices: ["off", log, enforce]}
+      hardening_lkrg_source: {type: str, choices: [auto, sig, dkms]}
+      hardening_malloc: {type: str, choices: ["off", root, all]}
+      hardening_malloc_variant: {type: str, choices: [light, default]}
+      hardening_ssh: {type: bool}
+      hardening_ssh_password_login: {type: str, choices: [auto, "yes", "no"]}
+      hardening_ssh_forwarding: {type: str, choices: ["yes", "no"]}
+      hardening_ssh_pq: {type: bool}
+      hardening_rollback_seconds: {type: int}
+      hardening_passwdqc: {type: bool}
+      hardening_faillock: {type: bool}
+      hardening_password_cost: {type: int, choices: [0, 5, 6, 7, 8, 9]}
+      hardening_restrict_suid: {type: bool}
+      hardening_firewall: {type: bool}
+      hardening_audit: {type: bool}
+      hardening_auto_updates: {type: bool}
+      hardening_usbguard: {type: bool}
+      hardening_aide: {type: bool}
+      hardening_sig_packages: {type: str, choices: [follow, pin, "off"]}

@@ -1,0 +1,65 @@
+---
+- name: Is Ansible new enough      # the roles of ansible-lockdown stop with anything older
+  ansible.builtin.assert:
+    that: ansible_version.full is version('2.16.1', '>=')
+    fail_msg: "lockdown.yml needs Ansible 2.16.1 or newer, this is {{ ansible_version.full }}. All other playbooks also work with 2.14. See ansible/README.md, part 1."
+    quiet: true
+
+- name: Settings of the hardening role and facts of this machine
+  ansible.builtin.include_role:
+    name: hardening
+    tasks_from: probe
+    public: true
+
+- name: Is this combination possible
+  ansible.builtin.assert:
+    that:
+      - hardening_id in ['rocky9', 'rocky10', 'debian13', 'ubuntu24']
+      - benchmark in (['cis1', 'cis2'] if hardening_id == 'debian13' else ['cis1', 'cis2', 'stig'])
+    fail_msg: "benchmark must be cis1 or cis2, or stig on Rocky and Ubuntu. DISA has no STIG for Debian."
+
+- name: Can you still log in afterwards
+  ansible.builtin.assert:
+    that:
+      - hardening_host.admins | length > 0
+      - ansible_connection | default('ssh') == 'local' or ansible_facts.env.SUDO_USER | default('root') != 'root'
+    fail_msg: >-
+      The benchmarks turn off root login. Create a user in the group wheel (Rocky) or sudo (Debian, Ubuntu),
+      and let Ansible log in as that user: ansible_user=NAME.
+  when: lockdown_apply | bool
+
+- name: Values for the role
+  ansible.builtin.include_vars:
+    file: "{{ ansible_facts.distribution }}-{{ ansible_facts.distribution_major_version }}-{{ 'stig' if benchmark == 'stig' else 'cis' }}.yml"
+
+- name: Copy of /etc
+  ansible.builtin.shell:
+    cmd: "umask 077; tar -C / -czf /root/etc-before-{{ benchmark }}-$(date +%Y%m%d-%H%M%S).tar.gz etc"
+  changed_when: true
+  when: lockdown_apply | bool and not ansible_check_mode
+
+- name: "Run the ansible-lockdown role"
+  ansible.builtin.include_role:
+    name: "{{ {'rocky9': 'RHEL9', 'rocky10': 'RHEL10', 'debian13': 'DEBIAN13', 'ubuntu24': 'UBUNTU24'}[hardening_id] }}-{{ 'STIG' if benchmark == 'stig' else 'CIS' }}"
+  vars:                               # audit only: the audit program and its rules go to /opt, no setting is changed
+    audit_only: "{{ not lockdown_apply | bool }}"
+    setup_audit: "{{ not lockdown_apply | bool }}"
+    run_audit: "{{ not lockdown_apply | bool }}"
+
+- name: Run what the role has left for the end
+  ansible.builtin.meta: flush_handlers
+
+- name: After the change
+  when: lockdown_apply | bool and not ansible_check_mode
+  block:
+    - name: Is the SSH configuration still valid
+      ansible.builtin.shell:
+        cmd: "if [ -x /usr/sbin/sshd ]; then mkdir -p /run/sshd; /usr/sbin/sshd -t; fi"
+      changed_when: false
+
+    - name: What is next
+      ansible.builtin.debug:
+        msg:
+          - "Keep this session open and test a NEW SSH login and sudo now."
+          - "Then run site.yml, so that the settings of this project win again. Restart, and check with scap.yml -e benchmark={{ benchmark }}."
+          - "The old /etc is in /root/etc-before-{{ benchmark }}-DATE.tar.gz."

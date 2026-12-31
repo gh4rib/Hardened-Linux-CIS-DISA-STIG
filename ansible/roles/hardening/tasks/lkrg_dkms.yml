@@ -1,0 +1,121 @@
+---
+- name: A hardened kernel brings its own headers
+  ansible.builtin.assert:
+    that: _lk_now.headers == 'yes'
+    fail_msg: "The headers of {{ _lk_now.kernel }} are missing. Run kernel.yml with kernel_action=install again."
+    quiet: true
+  when: _lk_now.kind == 'hardened'
+
+- name: Tools and headers, Rocky
+  when: ansible_facts.distribution == 'Rocky'
+  block:
+    - name: Which kernel package of ELRepo is it
+      ansible.builtin.shell:
+        cmd: "rpm -qf --qf '%{NAME}\\n' /lib/modules/{{ _lk_now.kernel }}/vmlinuz | grep -oE '^kernel-(ml|lt)' | head -1"
+      register: _elrepo
+      changed_when: false
+      when: _lk_now.kind == 'elrepo'
+
+    - name: Install DKMS and the headers of the running kernel
+      ansible.builtin.dnf:
+        name: >-
+          {{ ['dkms', 'gcc', 'make', 'gawk', 'elfutils-libelf-devel', 'openssl', 'git']
+             + (['kernel-devel-' ~ _lk_now.kernel, 'kernel-devel-matched-' ~ _lk_now.kernel] if _lk_now.kind == 'distro' else [])
+             + ([_elrepo.stdout ~ '-devel-' ~ _lk_now.kernel] if _lk_now.kind == 'elrepo' else []) }}
+        enablerepo: "{{ 'elrepo-kernel' if _lk_now.kind == 'elrepo' else omit }}"
+        state: present
+
+    - name: Complete every installed kernel      # dkms can pull in a kernel-core without its kernel-modules, and that one would start without network
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          m=(); rpm -q kernel-core >/dev/null || exit 0
+          for v in $(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n'); do rpm -q "kernel-modules-$v" >/dev/null || m+=("kernel-modules-$v"); done
+          if [ -n "${m[*]}" ]; then dnf -y install "${m[@]}" >/dev/null && echo "changed ${m[*]}"; fi
+      register: _complete
+      changed_when: "'changed' in _complete.stdout"
+
+- name: Which headers follow the kernel updates, Ubuntu
+  ansible.builtin.shell:
+    cmd: |
+      case '{{ _lk_now.kernel }}' in *-aws|*-azure|*-gcp|*-oracle|*-kvm) echo 'linux-headers-{{ _lk_now.kernel.split('-') | last }}'; exit 0;; esac
+      if dpkg -s linux-image-generic-hwe-24.04 >/dev/null 2>&1; then echo linux-headers-generic-hwe-24.04; else echo linux-headers-generic; fi
+  register: _ub_headers
+  changed_when: false
+  check_mode: false
+  when: hardening_id == 'ubuntu24'
+
+- name: Tools and headers, Debian and Ubuntu
+  ansible.builtin.apt:
+    name: >-
+      {{ ['dkms', 'gcc', 'make', 'gawk', 'libelf-dev', 'openssl', 'git']
+         + ([_ub_headers.stdout, 'shim-signed'] if hardening_id == 'ubuntu24' else ['linux-headers-cloud-amd64' if _lk_now.kind == 'cloud' else 'linux-headers-amd64'])
+         + ([] if _lk_now.kind == 'hardened' else ['linux-headers-' ~ _lk_now.kernel]) }}
+    state: present
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Key for signed modules, Ubuntu with Secure Boot
+  ansible.builtin.command:
+    cmd: update-secureboot-policy --new-key
+    creates: /var/lib/shim-signed/mok/MOK.der
+  environment:
+    SHIM_NOTRIGGER: "y"
+  when: hardening_id == 'ubuntu24' and hardening_host.secure_boot
+
+- name: Remove the SIG package, the DKMS build takes its place
+  ansible.builtin.dnf:
+    name: lkrg
+    state: absent
+  when: hardening_id == 'rocky9'
+
+- name: Is the source here
+  ansible.builtin.stat:
+    path: "/usr/src/lkrg-{{ hardening_lkrg_version }}/dkms.conf"
+  register: _lkrg_src
+
+- name: Get the source
+  when: not _lkrg_src.stat.exists
+  block:
+    - name: Folder for the download
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: lkrg.
+      register: _lkrg_tmp
+
+    - name: Source, exactly the checked commit
+      ansible.builtin.git:
+        repo: https://github.com/lkrg-org/lkrg
+        dest: "{{ _lkrg_tmp.path }}/src"
+        version: "{{ hardening_lkrg_commit }}"
+      register: _lkrg_git
+      retries: 3
+      delay: 5
+      until: _lkrg_git is success
+
+    - name: Copy it to the place where DKMS looks
+      ansible.builtin.shell:
+        cmd: "rm -rf {{ _lkrg_tmp.path }}/src/.git && cp -r {{ _lkrg_tmp.path }}/src /usr/src/lkrg-{{ hardening_lkrg_version }}"
+        creates: "/usr/src/lkrg-{{ hardening_lkrg_version }}/dkms.conf"
+  always:
+    - name: Remove the download
+      ansible.builtin.file:
+        path: "{{ _lkrg_tmp.path }}"
+        state: absent
+      when: _lkrg_tmp.path is defined
+
+- name: Build and install the module      # errors: /var/lib/dkms/lkrg/VERSION/build/make.log. hardening_lkrg=off goes on without it
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -e; v={{ hardening_lkrg_version }}; k='{{ _lk_now.kernel }}'
+      dkms status -m lkrg -v $v 2>/dev/null | grep . >/dev/null || dkms add -m lkrg -v $v
+      dkms build -m lkrg -v $v -k "$k" --force
+      dkms install -m lkrg -v $v -k "$k" --force
+  changed_when: true
+
+- name: Service
+  ansible.builtin.copy:
+    src: "/usr/src/lkrg-{{ hardening_lkrg_version }}/scripts/bootup/systemd/lkrg.service"
+    dest: /etc/systemd/system/lkrg.service
+    remote_src: true
+    mode: "0644"

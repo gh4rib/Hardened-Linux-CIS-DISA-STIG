@@ -1,0 +1,60 @@
+---
+- name: Rocky, dnf-automatic
+  when: ansible_facts.distribution == 'Rocky' and hardening_auto_updates | bool
+  block:
+    - name: Save the original file
+      ansible.builtin.include_tasks: keep_original.yml
+      vars:
+        keep: [/etc/dnf/automatic.conf]
+    - name: Security updates only, never restart
+      ansible.builtin.copy:
+        content: |
+          # {{ hardening_mark }}
+          [commands]
+          upgrade_type = security
+          download_updates = yes
+          apply_updates = yes
+          reboot = never
+          [emitters]
+          emit_via = stdio
+          [base]
+          debuglevel = 1
+        dest: /etc/dnf/automatic.conf
+        mode: "0644"
+    - name: Timer
+      ansible.builtin.systemd_service:
+        name: dnf-automatic.timer
+        state: started
+        enabled: true
+      ignore_errors: "{{ ansible_check_mode }}"      # in check mode the package may not be there yet
+
+- name: Rocky, off
+  when: ansible_facts.distribution == 'Rocky' and not hardening_auto_updates | bool
+  block:
+    - name: Stop the timer
+      ansible.builtin.systemd_service:
+        name: dnf-automatic.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Original settings
+      ansible.builtin.include_tasks: restore_original.yml
+      vars:
+        restore: [/etc/dnf/automatic.conf]
+
+- name: Debian and Ubuntu and Ubuntu, unattended-upgrades
+  ansible.builtin.copy:
+    content: |
+      // {{ hardening_mark }}
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      Unattended-Upgrade::Automatic-Reboot "false";
+    dest: /etc/apt/apt.conf.d/52-host-hardening
+    mode: "0644"
+  when: ansible_facts.os_family == 'Debian' and hardening_auto_updates | bool
+
+- name: Debian and Ubuntu and Ubuntu, off
+  ansible.builtin.file:
+    path: /etc/apt/apt.conf.d/52-host-hardening
+    state: absent
+  when: ansible_facts.os_family == 'Debian' and not hardening_auto_updates | bool

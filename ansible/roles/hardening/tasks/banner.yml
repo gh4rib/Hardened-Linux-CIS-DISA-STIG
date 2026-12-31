@@ -1,0 +1,20 @@
+---
+- name: Banner on
+  when: hardening_banner | length > 0
+  block:
+    - name: Save the original files
+      ansible.builtin.include_tasks: keep_original.yml
+      vars:
+        keep: [/etc/issue, /etc/issue.net]
+    - name: Text before login
+      ansible.builtin.copy:
+        content: "{{ hardening_banner }}\n"
+        dest: "{{ item }}"
+        mode: "0644"
+      loop: [/etc/issue, /etc/issue.net]
+
+- name: Banner off
+  ansible.builtin.include_tasks: restore_original.yml
+  vars:
+    restore: [/etc/issue, /etc/issue.net]
+  when: hardening_banner | length == 0

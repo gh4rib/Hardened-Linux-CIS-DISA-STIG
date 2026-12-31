@@ -1,0 +1,21 @@
+---
+- name: Unload LKRG
+  ansible.builtin.shell:
+    cmd: |
+      systemctl disable lkrg >/dev/null 2>&1; systemctl disable --now host-hardening-alert.timer >/dev/null 2>&1
+      if [ -d /proc/sys/lkrg ]; then systemctl stop lkrg 2>/dev/null; if [ -d /proc/sys/lkrg ]; then modprobe -r lkrg; fi; echo unloaded; fi
+      true
+  register: _lkrg_off
+  changed_when: "'unloaded' in _lkrg_off.stdout"
+
+- name: Remove its settings
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/sysctl.d/01-lkrg.conf
+    - /etc/modprobe.d/lkrg.conf
+    - /usr/local/sbin/host-hardening-alert
+    - /etc/systemd/system/host-hardening-alert.service
+    - /etc/systemd/system/host-hardening-alert.timer
+  notify: Reload units

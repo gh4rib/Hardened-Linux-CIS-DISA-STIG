@@ -1,0 +1,21 @@
+---
+- name: Forget the open connection, the next step must log in again
+  ansible.builtin.meta: reset_connection
+
+- name: Test a new login
+  block:
+    - name: Log in again
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+  rescue:
+    - name: The new login failed
+      ansible.builtin.fail:
+        msg: >-
+          Ansible cannot log in any more. The machine puts the old settings back by itself
+          {{ hardening_rollback_seconds }} seconds after the change. Wait, find the reason, and run the playbook again.
+
+- name: The login works, so stop the way back
+  ansible.builtin.systemd_service:
+    name: host-hardening-rollback.timer
+    state: stopped
+  changed_when: false

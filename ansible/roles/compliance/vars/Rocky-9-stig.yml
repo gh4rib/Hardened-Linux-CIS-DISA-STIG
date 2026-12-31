@@ -1,0 +1,44 @@
+# Variables for the role RHEL9-STIG, worked out from the settings of this project, so that the role does not break what the machine needs.
+# Your own values: put them into a file and add -e @my-lockdown.yml. They win over these.
+skip_reboot: true
+
+# Nothing that is known to break running systems
+rhel9stig_disruption_high: false
+
+# Smart cards, deny-all fapolicyd, a remote log server, and lockouts that only an administrator can end
+rhel_09_611160: false
+rhel_09_611165: false
+rhel_09_631015: false
+rhel_09_271045: false
+rhel_09_271050: false
+rhel_09_433010: false
+rhel_09_433015: false
+rhel_09_433016: false
+rhel_09_652055: false
+rhel_09_411080: false
+rhel_09_411090: false
+
+# Containers and virtual machines need forwarding and namespaces
+rhel9stig_system_is_router: "{{ hardening_containers | bool or hardening_running_vms != 'none' }}"
+rhel_09_213105: "{{ not hardening_user_namespaces | bool }}"
+
+# Desktop
+rhel9stig_gui_approved: "{{ hardening_profile == 'desktop' }}"
+rhel_09_291040: "{{ hardening_profile != 'desktop' }}"
+
+# The same choices as in the hardening role
+rhel_09_291010: "{{ hardening_block_usb_storage | bool }}"
+rhel_09_291035: "{{ hardening_block_bluetooth | bool }}"
+rhel9stig_use_aide: "{{ hardening_aide | bool }}"
+rhel_09_291015: "{{ hardening_usbguard | bool }}"
+rhel_09_291020: "{{ hardening_usbguard | bool }}"
+rhel_09_291025: "{{ hardening_usbguard | bool }}"
+
+# Cloud images: without passwordless sudo nobody could become root
+rhel_09_611085: "{{ hardening_host.admin_has_password }}"
+
+# FIPS rules only on a FIPS system. One of them locks every account whose password hash is not a FIPS one
+rhel_09_671010: "{{ hardening_host.fips }}"
+rhel_09_671015: "{{ hardening_host.fips }}"
+rhel_09_215105: "{{ hardening_host.fips }}"
+rhel_09_672020: "{{ hardening_host.fips }}"

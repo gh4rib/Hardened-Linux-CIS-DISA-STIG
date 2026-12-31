@@ -1,0 +1,17 @@
+---
+- name: DKMS
+  ansible.builtin.include_tasks: dkms.yml
+
+- name: Initramfs
+  ansible.builtin.shell:
+    cmd: |
+      if [ "$(findmnt -no FSTYPE /)" = zfs ] || [ ! -e /boot/initrd.img-{{ kernel_kv }} ]; then
+        update-initramfs -c -k {{ kernel_kv }} 2>/dev/null || update-initramfs -u -k {{ kernel_kv }}; echo changed; fi
+  register: _initramfs
+  changed_when: "'changed' in _initramfs.stdout"
+
+- name: GRUB, the kernel that runs now stays the default
+  ansible.builtin.include_tasks: grub_debian.yml
+  vars:
+    grub_kernel: "{{ kernel_now.running }}"
+    grub_how: set-default

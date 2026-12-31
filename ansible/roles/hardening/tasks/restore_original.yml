@@ -1,0 +1,12 @@
+---
+# restore: list of files. Puts back what keep_original.yml saved, or removes the file if there was none
+- name: Put the original back
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      f='{{ item }}'; b='{{ hardening_state }}/backup'"$f"; n='{{ hardening_state }}/none'"$f"
+      if [ -e "$b" ]; then cp -a "$b" "$f"; rm -f "$b"; echo restored
+      elif [ -e "$n" ]; then rm -f "$f" "$n"; echo restored; fi
+  loop: "{{ restore }}"
+  register: _restored
+  changed_when: "'restored' in _restored.stdout"

@@ -1,0 +1,67 @@
+---
+- name: SELinux and crypto policy, Rocky
+  when: ansible_facts.distribution == 'Rocky'
+  block:
+    - name: Save the original files
+      ansible.builtin.include_tasks: keep_original.yml
+      vars:
+        keep: [/etc/selinux/config]
+
+    - name: SELinux enforcing
+      ansible.posix.selinux:
+        policy: targeted
+        state: enforcing
+      register: _selinux
+      when: ansible_facts.selinux.status | default('disabled') == 'enabled'
+
+    - name: Note that SELinux is off
+      ansible.builtin.set_fact:
+        hardening_notes: "{{ hardening_notes + ['SELinux is disabled. Set SELINUX=enforcing in /etc/selinux/config, run fixfiles -F onboot, restart.'] }}"
+      when: ansible_facts.selinux.status | default('disabled') != 'enabled'
+
+    - name: Crypto policy
+      when:
+        - hardening_crypto_policy != 'keep'
+        - not hardening_host.fips
+      block:
+        - name: Set the policy, and take it back if SSH does not accept it
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              d=/usr/share/crypto-policies/policies/modules; want='{{ hardening_crypto_policy }}'
+              if [ "$want" = auto ]; then
+                want=DEFAULT      # Rocky 10 has post-quantum key exchange in DEFAULT
+                if [ {{ ansible_facts.distribution_major_version }} = 9 ]; then
+                  if [ -e $d/NO-SHA1.pmod ]; then want=$want:NO-SHA1; fi
+                  if [ -e $d/PQ.pmod ]; then want=$want:PQ; fi
+                fi
+              fi
+              now="$(update-crypto-policies --show)"; [ "$now" != "$want" ] || exit 0
+              mkdir -p /run/sshd; good=0; if [ -x /usr/sbin/sshd ] && sshd -t 2>/dev/null; then good=1; fi
+              update-crypto-policies --set "$want" >/dev/null || exit 1
+              if [ $good = 1 ] && ! sshd -t; then update-crypto-policies --set "$now" >/dev/null; echo "refused $want"; exit 0; fi
+              [ -e {{ hardening_state }}/crypto-policy.before ] || echo "$now" > {{ hardening_state }}/crypto-policy.before
+              echo "changed $now to $want"
+          register: _crypto
+          changed_when: "'changed' in _crypto.stdout"
+          notify: Restart needed
+
+        - name: Note that SSH refused the policy
+          ansible.builtin.set_fact:
+            hardening_notes: "{{ hardening_notes + ['The crypto policy was not changed, sshd does not accept it. Update openssh and run the playbook again.'] }}"
+          when: "'refused' in _crypto.stdout | default('')"
+
+- name: Is AppArmor on
+  ansible.builtin.command: cat /sys/module/apparmor/parameters/enabled
+  register: _apparmor
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Note that AppArmor is off
+  ansible.builtin.set_fact:
+    hardening_notes: "{{ hardening_notes + ['AppArmor is off. Remove apparmor=0 from the boot arguments.'] }}"
+  when:
+    - ansible_facts.os_family == 'Debian'
+    - _apparmor.stdout | default('') != 'Y'

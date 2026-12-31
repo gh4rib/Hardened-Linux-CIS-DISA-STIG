@@ -1,0 +1,23 @@
+hardening_libdir: /usr/lib/x86_64-linux-gnu
+hardening_libc: /lib/x86_64-linux-gnu/libc.so.6
+hardening_ssh_unit: ssh
+hardening_aide_db: /var/lib/aide/aide.db
+hardening_sysctl_skip: [net.ipv4.conf.all.log_martians, net.ipv4.conf.default.log_martians]   # ufw sets them itself at every start
+hardening_malloc_cc: gcc-14
+hardening_malloc_cxx: g++-14
+hardening_malloc_packages: [gcc-14, g++-14, make, git]
+hardening_malloc_optout: [sssd.service, php8.4-fpm.service, pcsd.service]
+hardening_packages: >-
+  {{ ['git', 'mokutil', 'apparmor', 'apparmor-utils']
+     + (['openssh-server'] if hardening_ssh | bool and hardening_profile != 'desktop' else [])
+     + (['ufw'] if hardening_firewall | bool else [])
+     + (['auditd'] if hardening_audit | bool else [])
+     + (['aide', 'aide-common'] if hardening_aide | bool else [])
+     + (['unattended-upgrades'] if hardening_auto_updates | bool else [])
+     + (['podman'] if hardening_containers | bool else [])
+     + (['passwdqc', 'libpam-passwdqc'] if hardening_passwdqc | bool else []) }}
+hardening_packages_optional: []
+hardening_suid_names: >-
+  {{ ['chage', 'gpasswd', 'newgrp', 'chfn', 'chsh', 'expiry', 'write']
+     + (['mount', 'umount', 'unix_chkpwd'] if hardening_profile != 'desktop' else [])
+     + ([] if hardening_user_namespaces | bool else ['newuidmap', 'newgidmap']) }}

@@ -1,0 +1,14 @@
+kernel_base: elrepo            # Rocky 9 only: base configuration of elrepo (kernel-lt) or sig (Rocky SIG/Kernel LTS)
+kernel_series: ""              # Ubuntu only. Empty = "6.8", Ubuntu's own source plus the hardening patch. "6.6" = the closest long-term kernel, "6.12" = a newer one
+kernel_ubuntu_source: ""       # Ubuntu only: a certain version of Ubuntu's source, for example 6.8.0-163.163. Empty = the newest
+kernel_variant: host           # host = desktops and servers. vm = guests: no KVM, no physical drivers
+kernel_modules: all            # all = every driver of the distribution. local = loaded modules plus a common set, fast, for this machine only
+kernel_userns: "{{ kernel_variant == 'host' }}"    # user namespaces for normal users: rootless Podman, browsers, Flatpak
+kernel_btf: false              # type information for bpftrace. Needs much more memory and disk
+kernel_jobs: "{{ ansible_facts.processor_vcpus | default(2) }}"
+kernel_build_number: 1         # raise it to build the same version again next to the first one
+kernel_tag: ""                 # for example v6.12.123-hardened1. Empty = the newest
+kernel_config: ""              # another base configuration, path on the target
+kernel_work: "{{ ansible_facts.user_dir }}/hardened-kernel"
+kernel_builder: ""             # one host of the inventory that builds for all others with the same system
+kernel_version: ""             # for install, try and remove. Empty = the newest build

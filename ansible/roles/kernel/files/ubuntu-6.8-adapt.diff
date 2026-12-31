@@ -1,0 +1,330 @@
+--- a.patch
++++ b.patch
+@@ -1,35 +1 @@
+-diff --git a/Documentation/admin-guide/kernel-parameters.txt b/Documentation/admin-guide/kernel-parameters.txt
+-index 9bfc972af240..160b5b213e7b 100644
+---- a/Documentation/admin-guide/kernel-parameters.txt
+-+++ b/Documentation/admin-guide/kernel-parameters.txt
+-@@ -601,17 +601,6 @@
+- 			nokmem -- Disable kernel memory accounting.
+- 			nobpf -- Disable BPF memory accounting.
+- 
+--	checkreqprot=	[SELINUX] Set initial checkreqprot flag value.
+--			Format: { "0" | "1" }
+--			See security/selinux/Kconfig help text.
+--			0 -- check protection applied by kernel (includes
+--				any implied execute protection).
+--			1 -- check protection requested by application.
+--			Default value is set via a kernel config option.
+--			Value can be changed at runtime via
+--				/sys/fs/selinux/checkreqprot.
+--			Setting checkreqprot to 1 is deprecated.
+--
+- 	cio_ignore=	[S390]
+- 			See Documentation/arch/s390/common_io.rst for details.
+- 
+-@@ -4334,6 +4323,11 @@
+- 			the specified number of seconds.  This is to be used if
+- 			your oopses keep scrolling off the screen.
+- 
+-+	extra_latent_entropy
+-+			Enable a very simple form of latent entropy extraction
+-+			from the first 4GB of memory as the bootmem allocator
+-+			passes the memory pages to the buddy allocator.
+-+
+- 	pcbit=		[HW,ISDN]
+- 
+- 	pci=option[,option...]	[PCI] various PCI subsystem options.
+ diff --git a/Documentation/admin-guide/sysctl/kernel.rst b/Documentation/admin-guide/sysctl/kernel.rst
+@@ -407,11 +373,11 @@
+  	if (newval != cr4) {
+-@@ -1030,7 +1033,10 @@ unsigned long arch_align_stack(unsigned long sp)
+- 
++@@ -1048,9 +1051,9 @@
+  unsigned long arch_randomize_brk(struct mm_struct *mm)
+  {
+--	return randomize_page(mm->brk, 0x02000000);
+-+	if (mmap_is_ia32())
++ 	if (mmap_is_ia32())
++-		return randomize_page(mm->brk, SZ_32M);
+ +		return mm->brk + get_random_long() % SZ_32M + PAGE_SIZE;
+-+	else
+-+		return mm->brk + get_random_long() % SZ_1G + PAGE_SIZE;
++ 
++-	return randomize_page(mm->brk, SZ_1G);
+++	return mm->brk + get_random_long() % SZ_1G + PAGE_SIZE;
+  }
+@@ -760,12 +726,8 @@
+ +++ b/fs/namei.c
+-@@ -1028,10 +1028,10 @@ static inline void put_link(struct nameidata *nd)
+- 		path_put(&last->link);
+- }
++@@ -1035,8 +1035,8 @@
+  
+--static int sysctl_protected_symlinks __read_mostly;
+--static int sysctl_protected_hardlinks __read_mostly;
++ static int sysctl_protected_symlinks __read_mostly = 1;
++ static int sysctl_protected_hardlinks __read_mostly = 1;
+ -static int sysctl_protected_fifos __read_mostly;
+ -static int sysctl_protected_regular __read_mostly;
+-+static int sysctl_protected_symlinks __read_mostly = 1;
+-+static int sysctl_protected_hardlinks __read_mostly = 1;
+ +static int sysctl_protected_fifos __read_mostly = 2;
+@@ -779,6 +741,6 @@
+ +++ b/fs/nfs/Kconfig
+-@@ -195,7 +195,6 @@ config NFS_DEBUG
++@@ -197,7 +197,6 @@
++ config NFS_DEBUG
+  	bool
+  	depends on NFS_FS && SUNRPC_DEBUG
+- 	select CRC32
+ -	default y
+@@ -857,4 +819,4 @@
+  	stat->blocks = inode->i_blocks;
+-@@ -131,10 +136,16 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
+- 				  STATX_ATTR_DAX);
++@@ -135,10 +140,16 @@
++ 				  STATX_ATTR_VERITY);
+  
+@@ -999,21 +961,2 @@
+  const struct kobj_ns_type_operations *kobj_ns_ops(const struct kobject *kobj);
+-diff --git a/include/linux/perf_event.h b/include/linux/perf_event.h
+-index d2a15c0c6f8a..0330a6b4a7da 100644
+---- a/include/linux/perf_event.h
+-+++ b/include/linux/perf_event.h
+-@@ -1618,6 +1618,14 @@ static inline int perf_is_paranoid(void)
+- 	return sysctl_perf_event_paranoid > -1;
+- }
+- 
+-+static inline int perf_allow_open(struct perf_event_attr *attr)
+-+{
+-+	if (sysctl_perf_event_paranoid > 2 && !perfmon_capable())
+-+		return -EACCES;
+-+
+-+	return security_perf_event_open(attr, PERF_SECURITY_OPEN);
+-+}
+-+
+- static inline int perf_allow_kernel(struct perf_event_attr *attr)
+- {
+- 	if (sysctl_perf_event_paranoid > 1 && !perfmon_capable())
+ diff --git a/include/linux/sysctl.h b/include/linux/sysctl.h
+@@ -1073,24 +1016,2 @@
+  #endif
+-diff --git a/include/linux/user_namespace.h b/include/linux/user_namespace.h
+-index 6030a8235617..60b7fe5fa74a 100644
+---- a/include/linux/user_namespace.h
+-+++ b/include/linux/user_namespace.h
+-@@ -156,6 +156,8 @@ static inline void set_userns_rlimit_max(struct user_namespace *ns,
+- 
+- #ifdef CONFIG_USER_NS
+- 
+-+extern int unprivileged_userns_clone;
+-+
+- static inline struct user_namespace *get_user_ns(struct user_namespace *ns)
+- {
+- 	if (ns)
+-@@ -189,6 +191,8 @@ extern bool current_in_userns(const struct user_namespace *target_ns);
+- struct ns_common *ns_get_owner(struct ns_common *ns);
+- #else
+- 
+-+#define unprivileged_userns_clone 0
+-+
+- static inline struct user_namespace *get_user_ns(struct user_namespace *ns)
+- {
+- 	return &init_user_ns;
+ diff --git a/include/net/tcp.h b/include/net/tcp.h
+@@ -1248,65 +1169,2 @@
+  /**
+-diff --git a/kernel/events/core.c b/kernel/events/core.c
+-index f0f0f71213a1..f2a813fcea86 100644
+---- a/kernel/events/core.c
+-+++ b/kernel/events/core.c
+-@@ -415,8 +415,13 @@ static struct kmem_cache *perf_event_cache;
+-  *   0 - disallow raw tracepoint access for unpriv
+-  *   1 - disallow cpu events for unpriv
+-  *   2 - disallow kernel profiling for unpriv
+-+ *   3 - disallow all unpriv perf event use
+-  */
+-+#ifdef CONFIG_SECURITY_PERF_EVENTS_RESTRICT
+-+int sysctl_perf_event_paranoid __read_mostly = 3;
+-+#else
+- int sysctl_perf_event_paranoid __read_mostly = 2;
+-+#endif
+- 
+- /* Minimum for 512 kiB + 1 user control page */
+- int sysctl_perf_event_mlock __read_mostly = 512 + (PAGE_SIZE / 1024); /* 'free' kiB per user */
+-@@ -12445,7 +12450,7 @@ SYSCALL_DEFINE5(perf_event_open,
+- 		return err;
+- 
+- 	/* Do we allow access to perf_event_open(2) ? */
+--	err = security_perf_event_open(&attr, PERF_SECURITY_OPEN);
+-+	err = perf_allow_open(&attr);
+- 	if (err)
+- 		return err;
+- 
+-diff --git a/kernel/fork.c b/kernel/fork.c
+-index 3b9cdb42e757..e2be8b256a23 100644
+---- a/kernel/fork.c
+-+++ b/kernel/fork.c
+-@@ -82,6 +82,7 @@
+- #include <linux/perf_event.h>
+- #include <linux/posix-timers.h>
+- #include <linux/user-return-notifier.h>
+-+#include <linux/user_namespace.h>
+- #include <linux/oom.h>
+- #include <linux/khugepaged.h>
+- #include <linux/signalfd.h>
+-@@ -2261,6 +2262,10 @@ __latent_entropy struct task_struct *copy_process(
+- 	if ((clone_flags & (CLONE_NEWUSER|CLONE_FS)) == (CLONE_NEWUSER|CLONE_FS))
+- 		return ERR_PTR(-EINVAL);
+- 
+-+	if ((clone_flags & CLONE_NEWUSER) && !unprivileged_userns_clone)
+-+		if (!capable(CAP_SYS_ADMIN))
+-+			return ERR_PTR(-EPERM);
+-+
+- 	/*
+- 	 * Thread groups must share signals as well, and detached threads
+- 	 * can only be started up within the thread group.
+-@@ -3407,6 +3412,12 @@ int ksys_unshare(unsigned long unshare_flags)
+- 	if (unshare_flags & CLONE_NEWNS)
+- 		unshare_flags |= CLONE_FS;
+- 
+-+	if ((unshare_flags & CLONE_NEWUSER) && !unprivileged_userns_clone) {
+-+		err = -EPERM;
+-+		if (!capable(CAP_SYS_ADMIN))
+-+			goto bad_unshare_out;
+-+	}
+-+
+- 	err = check_unshare_flags(unshare_flags);
+- 	if (err)
+- 		goto bad_unshare_out;
+ diff --git a/kernel/printk/sysctl.c b/kernel/printk/sysctl.c
+@@ -1434,17 +1292,6 @@
+ +++ b/kernel/sysctl.c
+-@@ -80,6 +80,9 @@
+- #ifdef CONFIG_RT_MUTEXES
+- #include <linux/rtmutex.h>
+- #endif
+-+#ifdef CONFIG_USER_NS
+-+#include <linux/user_namespace.h>
+-+#endif
+- 
+- /* shared constants to be used in various sysctls */
+- const int sysctl_vals[] = { 0, 1, 2, 3, 4, 100, 200, 1000, 3000, INT_MAX, 65535, -1 };
+-@@ -808,6 +811,35 @@ static int proc_taint(struct ctl_table *table, int write,
+- 	return err;
++@@ -810,6 +810,35 @@
+  }
+  
+-+/**
++ /**
+ + * proc_dointvec_minmax_sysadmin - read a vector of integers with min/max values
+@@ -1477,5 +1324,6 @@
+ +
+- /**
+++/**
+   * struct do_proc_dointvec_minmax_conv_param - proc_dointvec_minmax() range checking structure
+   * @min: pointer to minimum allowable value
++  * @max: pointer to maximum allowable value
+ @@ -1540,6 +1572,12 @@ int proc_dou8vec_minmax(struct ctl_table *table, int write,
+@@ -1493,18 +1341,2 @@
+  {
+-@@ -1623,6 +1661,15 @@ static struct ctl_table kern_table[] = {
+- 		.mode		= 0644,
+- 		.proc_handler	= proc_dointvec,
+- 	},
+-+#ifdef CONFIG_USER_NS
+-+	{
+-+		.procname	= "unprivileged_userns_clone",
+-+		.data		= &unprivileged_userns_clone,
+-+		.maxlen		= sizeof(int),
+-+		.mode		= 0644,
+-+		.proc_handler	= proc_dointvec,
+-+	},
+-+#endif
+- #ifdef CONFIG_PROC_SYSCTL
+- 	{
+- 		.procname	= "tainted",
+ @@ -2261,6 +2308,7 @@ EXPORT_SYMBOL(proc_douintvec);
+@@ -1547,9 +1379,8 @@
+ +++ b/kernel/user_namespace.c
+-@@ -22,6 +22,13 @@
+- #include <linux/bsearch.h>
+- #include <linux/sort.h>
+- 
+-+/* sysctl */
++@@ -26,7 +26,11 @@
++  * sysctl determining whether unprivileged users may unshare a new
++  * userns.  Allowed by default
++  */
+ +#ifdef CONFIG_USER_NS_UNPRIVILEGED
+-+int unprivileged_userns_clone = 1;
++ int unprivileged_userns_clone = 1;
+ +#else
+@@ -1557,6 +1388,5 @@
+ +#endif
+-+
++ 
+  static struct kmem_cache *user_ns_cachep __ro_after_init;
+  static DEFINE_MUTEX(userns_state_mutex);
+- 
+ diff --git a/lib/Kconfig.debug b/lib/Kconfig.debug
+@@ -1773,10 +1603,10 @@
+  	help
+-@@ -156,6 +156,7 @@ config DEBUG_WX
++@@ -156,6 +156,7 @@
+  	depends on ARCH_HAS_DEBUG_WX
++ 	depends on ARCH_HAS_PTDUMP
+  	depends on MMU
+- 	select PTDUMP_CORE
+ +	default y
++ 	select PTDUMP
+  	help
+  	  Generate a warning if any W+X mappings are found at boot.
+- 
+ diff --git a/mm/internal.h b/mm/internal.h
+@@ -2037,4 +1867,4 @@
+  	if (kmem_cache_debug_flags(s, SLAB_RED_ZONE))
+-@@ -752,6 +759,33 @@ static inline bool slab_update_freelist(struct kmem_cache *s, struct slab *slab,
+- 	return false;
++@@ -799,6 +806,33 @@
++ 	return *(unsigned long *)p;
+  }
+@@ -2151,6 +1981,6 @@
+  
+-@@ -2121,7 +2173,14 @@ bool slab_free_hook(struct kmem_cache *s, void *x, bool init)
+- 		rsize = (s->flags & SLAB_RED_ZONE) ? s->red_left_pad : 0;
+- 		memset((char *)kasan_reset_tag(x) + inuse, 0,
+- 		       s->size - inuse - rsize);
++@@ -2141,7 +2193,14 @@
++ 		 */
++ 		set_orig_size(s, x, orig_size);
++ 
+ +		if (!IS_ENABLED(CONFIG_SLAB_SANITIZE_VERIFY) && s->ctor)
+@@ -2677,16 +2507,14 @@
+  	  syslog via dmesg(8).
+-@@ -19,10 +19,34 @@ config SECURITY_DMESG_RESTRICT
++@@ -22,6 +22,7 @@
++ config SECURITY_PERF_EVENTS_RESTRICT
++ 	bool "Restrict unprivileged use of performance events"
++ 	depends on PERF_EVENTS
+++	default y
++ 	help
++ 	  If you say Y here, the kernel.perf_event_paranoid sysctl
++ 	  will be set to 3 by default, and no unprivileged use of the
++@@ -60,10 +61,24 @@
+  
+- 	  If you are unsure how to answer this question, answer N.
++ endchoice
+  
+-+config SECURITY_PERF_EVENTS_RESTRICT
+-+	bool "Restrict unprivileged use of performance events"
+-+	depends on PERF_EVENTS
+-+	default y
+-+	help
+-+	  If you say Y here, the kernel.perf_event_paranoid sysctl
+-+	  will be set to 3 by default, and no unprivileged use of the
+-+	  perf_event_open syscall will be permitted unless it is
+-+	  changed.
+-+
+ +config SECURITY_TIOCSTI_RESTRICT

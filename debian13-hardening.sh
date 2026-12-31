@@ -946,7 +946,7 @@ declare -A LD_RULES=(
   [cis-always]="deb13cis_rule_1_4_1"                    # GRUB password: see debian13.md
   [cis-router]=deb13cis_is_router [cis-aide]=deb13cis_config_aide [cis-allowusers]=deb13cis_sshd_allow_users
   [cis-containers]="deb13cis_rule_1_1_1_6 deb13cis_rule_4_1_5"
-  [cis-desktop]="deb13cis_rule_1_7_1 deb13cis_rule_2_1_2 deb13cis_rule_2_1_11 deb13cis_rule_2_1_21 deb13cis_rule_3_1_2"
+  [cis-desktop]="deb13cis_rule_1_7_1 deb13cis_rule_2_1_2 deb13cis_rule_2_1_11 deb13cis_rule_2_1_21 deb13cis_rule_3_1_2 deb13cis_rule_4_1_4"
   [cis-usb]=deb13cis_rule_1_1_1_10 [cis-bluetooth]=deb13cis_rule_3_1_3 [cis-tunnel]=deb13cis_rule_5_1_8 [cis-nopasswd]=deb13cis_rule_5_2_4
   [cis-rootpw]=deb13cis_rule_5_4_2_4
 )

@@ -1,0 +1,14 @@
+---
+- name: DKMS
+  ansible.builtin.include_tasks: dkms.yml
+
+- name: Initramfs again when the root file system is ZFS      # zfs.ko came after the first image
+  ansible.builtin.shell:
+    cmd: "if [ \"$(findmnt -no FSTYPE /)\" = zfs ] && command -v dracut >/dev/null; then dracut -f /boot/initramfs-{{ kernel_kv }}.img {{ kernel_kv }}; echo changed; fi"
+  register: _initramfs
+  changed_when: "'changed' in _initramfs.stdout"
+
+- name: The old default stays
+  ansible.builtin.command: "grubby --set-default {{ _old.stdout | trim }}"
+  changed_when: false
+  when: _old.stdout | default('') | trim is match('^/')

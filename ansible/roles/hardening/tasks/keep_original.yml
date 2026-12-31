@@ -1,0 +1,13 @@
+---
+# keep: list of files. Saves each one once, before the first change
+- name: Save the original
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      f='{{ item }}'; b='{{ hardening_state }}/backup'"$f"; n='{{ hardening_state }}/none'"$f"
+      if [ -e "$b" ] || [ -e "$n" ]; then exit 0; fi
+      if [ -e "$f" ]; then mkdir -p "$(dirname "$b")"; cp -a "$f" "$b"; else mkdir -p "$(dirname "$n")"; touch "$n"; fi
+      echo saved
+  loop: "{{ keep }}"
+  register: _kept
+  changed_when: "'saved' in _kept.stdout"

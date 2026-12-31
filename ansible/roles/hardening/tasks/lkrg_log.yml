@@ -1,0 +1,11 @@
+---
+- name: Read the kernel log of the last 14 days
+  ansible.builtin.shell:
+    cmd: "journalctl -k --no-pager --since '14 days ago' 2>/dev/null | grep 'LKRG: ' | grep -Ev 'LKRG: (ALIVE|STATE|DYING)|ovl_dentry_is_whiteout' | tail -60"
+  register: _alerts
+  changed_when: false
+  failed_when: false
+
+- name: Result
+  ansible.builtin.debug:
+    msg: "{{ _alerts.stdout_lines if _alerts.stdout | length > 0 else 'No LKRG alerts in the last 14 days. To enforce: set hardening_lkrg to enforce and run site.yml.' }}"

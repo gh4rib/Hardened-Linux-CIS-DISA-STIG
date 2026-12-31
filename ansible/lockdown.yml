@@ -2,7 +2,7 @@
 # CIS and DISA STIG with the roles of https://github.com/ansible-lockdown
 #   ansible-playbook lockdown.yml -K -e benchmark=cis1                       audit only, changes no settings
 #   ansible-playbook lockdown.yml -K -e benchmark=cis1 -e lockdown_apply=yes  changes the system. Take a snapshot first
-# benchmark: cis1, cis2, stig (Rocky only). Your own role variables: -e @my-lockdown.yml
+# benchmark: cis1, cis2, stig (Rocky and Ubuntu). Your own role variables: -e @my-lockdown.yml
 - name: CIS and STIG with ansible-lockdown
   hosts: all
   become: true

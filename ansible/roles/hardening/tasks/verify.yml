@@ -1,0 +1,41 @@
+---
+- name: Look at the machine
+  ansible.builtin.import_tasks: probe.yml
+
+- name: Paths of the restricted programs
+  ansible.builtin.include_tasks: suid_paths.yml
+  when: hardening_id != 'rocky9' and hardening_restrict_suid | bool
+
+- name: Load the checks
+  ansible.builtin.include_vars: checks.yml
+
+- name: Run the checks
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: "export PATH=\"/usr/local/sbin:/usr/sbin:/sbin:$PATH\"; {{ item.run }}"
+  loop: "{{ hardening_checks | selectattr('when') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _checks
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Result
+  ansible.builtin.debug:
+    msg: "{{ _lines }}"
+  vars:
+    _lines: >-
+      {%- set out = [] -%}
+      {%- for r in _checks.results -%}
+      {%- set _ = out.append(('PASS  ' if r.rc == 0 else (r.item.level | default('FAIL')) ~ '  ') ~ r.item.name ~ (': ' ~ (r.stdout_lines | join(' ')) if r.rc != 0 and r.stdout else '')) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Everything active
+  ansible.builtin.assert:
+    that: _failed | length == 0
+    fail_msg: "Not active: {{ _failed | join(', ') }}. Restart after site.yml, or run site.yml again."
+    success_msg: "All checks passed"
+  vars:
+    _failed: "{{ _checks.results | rejectattr('rc', 'equalto', 0) | rejectattr('item.level', 'defined') | map(attribute='item.name') | list }}"

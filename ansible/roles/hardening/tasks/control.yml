@@ -1,0 +1,30 @@
+---
+# control_settings: list of {name, want}. want=before puts the first value back
+- name: File modes before the first change
+  ansible.builtin.shell:
+    cmd: find /usr -xdev -type f -perm /6000 -printf '%m %U:%G %p\n' > {{ hardening_state }}/suid.before
+    creates: "{{ hardening_state }}/suid.before"
+
+- name: Set the facility
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      s={{ hardening_state }}; f='{{ item.name }}'; want='{{ item.want }}'; touch $s/control.before
+      now="$(control "$f" 2>/dev/null || true)"; [ -n "$now" ] || { echo "unknown facility"; exit 0; }
+      if [ "$want" = before ]; then
+        want="$(awk -v f="$f" '$1==f{print $2}' $s/control.before)"; [ -n "$want" ] || exit 0
+        if [ "$want" = unknown ]; then want=public; fi
+        control "$f" "$want"; sed -i "/^$f /d" $s/control.before; echo changed; exit 0
+      fi
+      [ "$now" != "$want" ] || exit 0
+      t="$(mktemp)"; while read -r m o p; do if [ -e "$p" ]; then stat -c '%a %U:%G %n' "$p"; fi; done < $s/suid.before > "$t"
+      if control "$f" "$want"; then grep -q "^$f " $s/control.before || echo "$f ${now%% *}" >> $s/control.before; echo changed
+      else   # control can fail halfway, so the modes from before this step come back
+        while read -r m o p; do chown "$o" "$p"; chmod "$m" "$p"; done < "$t"; echo "failed, file modes were put back"
+      fi
+      rm -f "$t"
+  loop: "{{ control_settings }}"
+  loop_control:
+    label: "{{ item.name }}: {{ item.want }}"
+  register: _ctl
+  changed_when: "'changed' in _ctl.stdout"

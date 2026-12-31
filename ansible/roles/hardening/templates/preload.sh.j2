@@ -1,0 +1,3 @@
+#!/bin/sh
+# usage: {{ item.name }} program [args]
+LD_PRELOAD="{{ item.lib }}${LD_PRELOAD:+:$LD_PRELOAD}" exec "$@"

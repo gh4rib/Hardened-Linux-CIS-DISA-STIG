@@ -1,0 +1,124 @@
+---
+- name: Settings of the hardening role and facts of this machine
+  ansible.builtin.include_role:
+    name: hardening
+    tasks_from: probe
+    public: true
+
+- name: Rules to skip
+  ansible.builtin.include_vars: scap.yml
+
+- name: Is this combination possible
+  ansible.builtin.assert:
+    that: scap_profile | length > 0
+    fail_msg: "benchmark must be cis1 or cis2, on Rocky and Ubuntu also stig, on Rocky also cui"
+
+- name: Folder for the results
+  ansible.builtin.file:
+    path: "{{ scap_dir }}/{{ benchmark }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Scanner and rules, Rocky
+  when: ansible_facts.distribution == 'Rocky'
+  block:
+    - name: Install
+      ansible.builtin.dnf:
+        name: [openscap-scanner, openscap-utils, scap-security-guide]
+        state: present
+
+    - name: Find the rules for Rocky      # without them, the RHEL file marks every rule as "not applicable", so a local copy without that check is used
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          d=/usr/share/xml/scap/ssg/content; el={{ ansible_facts.distribution_major_version }}
+          for f in $d/ssg-rl$el-ds.xml $d/ssg-*$el-ds.xml; do
+            if [ -e "$f" ] && grep -q "cpe:/o:rocky:rocky:$el" "$f"; then echo "$f"; exit 0; fi; done
+          src=$d/ssg-rhel$el-ds.xml; [ -e "$src" ] || { echo "no usable file in $d" >&2; exit 1; }
+          sed -E 's|<([a-z0-9.-]+:)?platform idref="cpe:/o:redhat:enterprise_linux:'"$el"'(\.[0-9]+)?"/>||g' "$src" > {{ scap_dir }}/ssg-local-ds.xml
+          echo {{ scap_dir }}/ssg-local-ds.xml
+      register: _ds
+      changed_when: false
+
+- name: Scanner and rules, Debian and Ubuntu
+  when: ansible_facts.os_family == 'Debian'
+  block:
+    - name: Install
+      ansible.builtin.apt:
+        name: [openscap-scanner, openscap-utils, unzip, curl]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Are the rules here
+      ansible.builtin.stat:
+        path: "{{ scap_ssg_file }}"
+      register: _ssg
+
+    - name: Get the rules, about 200 MB, once
+      when: not _ssg.stat.exists
+      block:
+        - name: Download      # curl, because get_url of Ansible 2.14 does not work with the Python of Debian 13 and Ubuntu 24.04
+          ansible.builtin.shell:
+            executable: /bin/bash
+            chdir: "{{ scap_dir }}"
+            cmd: |
+              curl -fsSL --connect-timeout 20 -o ssg.zip https://github.com/ComplianceAsCode/content/releases/download/v{{ scap_ssg_version }}/scap-security-guide-{{ scap_ssg_version }}.zip || exit 1
+              sha512sum -c --status <<<"{{ scap_ssg_sha512 }}  ssg.zip" || { echo "wrong checksum" >&2; rm -f ssg.zip; exit 1; }
+          register: _zip
+          changed_when: true
+          retries: 3
+          delay: 5
+          until: _zip is success
+
+        - name: Unpack the file for this system
+          ansible.builtin.shell:
+            cmd: |
+              set -e
+              unzip -p {{ scap_dir }}/ssg.zip scap-security-guide-{{ scap_ssg_version }}/ssg-{{ scap_ssg_name }}-ds.xml > {{ scap_ssg_file }}.new
+              mv {{ scap_ssg_file }}.new {{ scap_ssg_file }}; rm -f {{ scap_dir }}/ssg.zip
+          changed_when: true
+
+- name: File with the rules
+  ansible.builtin.set_fact:
+    scap_datastream: "{{ _ds.stdout_lines[-1] if ansible_facts.distribution == 'Rocky' else scap_ssg_file }}"
+  when: not ansible_check_mode
+
+- name: Scan
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ scap_dir }}/{{ benchmark }}"
+    cmd: |
+      set -u; ds='{{ scap_datastream }}'; prof={{ scap_profile }}; id=xccdf_org.ssgproject.content_profile_${prof}_tailored; args=(); n=0
+      oscap info --profiles "$ds" | grep "content_profile_$prof:" >/dev/null || { echo "$ds has no profile $prof" >&2; exit 9; }
+      skip='{{ scap_skip | join(' ') }}'
+      {% if hardening_faillock | bool %}
+      # the lockout is in place already, the benchmark expects it to be written in another way
+      skip="$skip $(grep -oE 'content_rule_accounts_passwords_pam_faillock_[a-z_]+' "$ds" | sed 's/content_rule_//' | sort -u | tr '\n' ' ')"
+      {% endif %}
+      for r in $skip; do if grep -q "content_rule_$r\"" "$ds"; then args+=(-u "$r"); n=$((n + 1)); fi; done
+      autotailor "${args[@]}" -p "$id" --title "$prof tailored for {{ hardening_profile }}" -o tailoring.xml "$ds" "$prof" || exit 9
+      rc=0; oscap xccdf eval --tailoring-file tailoring.xml --profile "$id" --results results.xml --report report.html "$ds" > scan.log 2>&1 || rc=$?
+      if [ $rc != 0 ] && [ $rc != 2 ]; then tail -5 scan.log >&2; exit 9; fi
+      if [ -e failed.txt ]; then cp failed.txt failed.previous; fi
+      tr -d '\r' < scan.log | awk '$1=="Rule"{r=$2} $1=="Result"&&$2=="fail"{sub(/.*content_rule_/,"",r); print r}' | sort > failed.txt
+      echo "$prof: pass $(tr -d '\r' < scan.log | grep -c '^Result.*[[:space:]]pass$'), fail $(wc -l < failed.txt), skipped because of the settings $n"
+      if [ -e failed.previous ]; then
+        comm -13 failed.previous failed.txt | sed 's/^/now failing: /'; comm -23 failed.previous failed.txt | sed 's/^/fixed since the last scan: /'; fi
+  register: _scan
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Copy the report to your computer
+  ansible.builtin.fetch:
+    src: "{{ scap_dir }}/{{ benchmark }}/{{ item }}"
+    dest: "{{ playbook_dir }}/reports/{{ inventory_hostname }}/{{ benchmark }}-{{ item }}"
+    flat: true
+  loop: [report.html, failed.txt]
+  when: not ansible_check_mode
+
+- name: Result
+  ansible.builtin.debug:
+    msg: "{{ _scan.stdout_lines | default(['Nothing was scanned, this was only a dry run']) + ['Report: reports/' ~ inventory_hostname ~ '/' ~ benchmark ~ '-report.html'] }}"

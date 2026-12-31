@@ -1,0 +1,8 @@
+#!/bin/bash
+# {{ hardening_mark }} Reports new LKRG alerts.
+MAIL_TO='{{ hardening_alert_mail }}'
+cur={{ hardening_state }}/alert.cursor
+new="$(journalctl -k --no-pager -o short-iso --cursor-file="$cur" 2>/dev/null | grep -E 'LKRG: (ALERT|FAULT|FATAL)' || true)"
+[ -n "$new" ] || exit 0
+printf '%s\n' "$new" | logger -p authpriv.alert -t lkrg-alert
+if [ -n "$MAIL_TO" ] && command -v mail >/dev/null; then printf '%s\n' "$new" | mail -s "LKRG alert on $(uname -n)" "$MAIL_TO"; fi

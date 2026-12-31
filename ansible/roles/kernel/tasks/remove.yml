@@ -1,0 +1,44 @@
+---
+- name: Which one
+  ansible.builtin.assert:
+    that:
+      - kernel_version in kernel_now.installed
+      - kernel_version != kernel_now.running
+    fail_msg: "Add -e kernel_version=VERSION. Installed: {{ kernel_now.installed | join(', ') | default('none', true) }}. The running kernel {{ kernel_now.running }} cannot be removed."
+
+- name: Remove it, Rocky
+  become: true
+  when: kernel_rocky | bool
+  block:
+    - name: Names of the packages
+      ansible.builtin.command: "rpm -q --whatprovides kernel-hardened-uname-r({{ kernel_version }}) --qf '%{VERSION}-%{RELEASE}.%{ARCH}\\n'"
+      register: _names
+      changed_when: false
+      check_mode: false
+    - name: Remove the packages
+      ansible.builtin.dnf:
+        name: ["kernel-hardened-{{ _names.stdout_lines[0] }}", "kernel-hardened-devel-{{ _names.stdout_lines[0] }}"]
+        state: absent
+        autoremove: false
+    - name: The running kernel is the default
+      ansible.builtin.command: "grubby --set-default /boot/vmlinuz-{{ kernel_now.running }}"
+      changed_when: false
+
+- name: Remove it, Debian and Ubuntu
+  become: true
+  when: not kernel_rocky | bool
+  block:
+    - name: Remove the packages
+      ansible.builtin.apt:
+        name: ["linux-image-{{ kernel_version }}", "linux-headers-{{ kernel_version }}"]
+        state: absent
+        purge: true
+    - name: Leftovers
+      ansible.builtin.file:
+        path: "/lib/modules/{{ kernel_version }}"
+        state: absent
+    - name: The running kernel is the default
+      ansible.builtin.include_tasks: grub_debian.yml
+      vars:
+        grub_kernel: "{{ kernel_now.running }}"
+        grub_how: set-default

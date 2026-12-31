@@ -1,0 +1,89 @@
+---
+- name: Rocky, firewalld
+  when: ansible_facts.distribution == 'Rocky'
+  block:
+    - name: Is it running
+      ansible.builtin.command: systemctl is-active firewalld
+      register: _fw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow every SSH port before the first start
+      ansible.builtin.command: "firewall-offline-cmd {{ '--add-service=ssh' if item | int == 22 else '--add-port=' ~ item ~ '/tcp' }}"
+      loop: "{{ hardening_host.ssh_ports }}"
+      changed_when: true
+      failed_when: false
+      when: _fw.stdout != 'active'
+
+    - name: Start it, with a way back on remote machines
+      when: _fw.stdout != 'active' and not ansible_check_mode
+      block:
+        - name: Prepare the way back
+          ansible.builtin.include_tasks: rollback_arm.yml
+          vars:
+            rollback_command: systemctl disable --now firewalld
+          when: hardening_remote | bool
+
+        - name: Start firewalld
+          ansible.builtin.systemd_service:
+            name: firewalld
+            state: started
+            enabled: true
+          ignore_errors: "{{ ansible_check_mode }}"      # in check mode the package may not be there yet
+
+        - name: Test a new login
+          ansible.builtin.include_tasks: rollback_disarm.yml
+          when: hardening_remote | bool
+
+    - name: Keep SSH open
+      ansible.posix.firewalld:
+        service: "{{ 'ssh' if item | int == 22 else omit }}"
+        port: "{{ omit if item | int == 22 else item ~ '/tcp' }}"
+        state: enabled
+        permanent: true
+        immediate: true
+      loop: "{{ hardening_host.ssh_ports }}"
+      when: not ansible_check_mode
+
+- name: Debian and Ubuntu and Ubuntu, ufw
+  when: ansible_facts.os_family == 'Debian'
+  block:
+    - name: Is it active
+      ansible.builtin.command: ufw status
+      register: _ufw
+      changed_when: false
+      failed_when: _ufw.rc != 0 and not ansible_check_mode      # in check mode ufw may not be there yet
+      check_mode: false
+
+    - name: Turn it on, with a way back on remote machines
+      when: "'Status: active' not in _ufw.stdout | default('') and not ansible_check_mode"
+      block:
+        - name: Allow every SSH port first, with a limit for new connections
+          community.general.ufw:
+            rule: limit
+            port: "{{ item | string }}"
+            proto: tcp
+          loop: "{{ hardening_host.ssh_ports }}"
+
+        - name: Default policies
+          community.general.ufw:
+            direction: "{{ item.direction }}"
+            policy: "{{ item.policy }}"
+          loop:
+            - {direction: incoming, policy: deny}
+            - {direction: outgoing, policy: allow}
+
+        - name: Prepare the way back
+          ansible.builtin.include_tasks: rollback_arm.yml
+          vars:
+            rollback_command: ufw --force disable
+          when: hardening_remote | bool
+
+        - name: Start ufw      # if this fails on a self-built kernel, a netfilter module is missing: build with kernel_modules=all
+          community.general.ufw:
+            state: enabled
+
+        - name: Test a new login
+          ansible.builtin.include_tasks: rollback_disarm.yml
+          when: hardening_remote | bool

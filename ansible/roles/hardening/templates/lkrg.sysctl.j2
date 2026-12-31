@@ -1,0 +1,8 @@
+# {{ hardening_mark }}
+# The two profiles must come first.
+lkrg.profile_validate = {{ hardening_lkrg_levels[0] }}
+lkrg.profile_enforce = {{ hardening_lkrg_levels[1] }}
+lkrg.pcfi_validate = {{ hardening_lkrg_levels[2] }}
+# Must stay 0 on machines that run VMs
+lkrg.msr_validate = 0
+lkrg.block_modules = 0

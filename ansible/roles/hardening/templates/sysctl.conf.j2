@@ -1,0 +1,5 @@
+# {{ hardening_mark }}
+# A line with "-" in front: this kernel does not have the setting, so it is skipped without an error.
+{% for key, value in hardening_sysctl.items() %}
+{{ '-' if key in hardening_sysctl_missing else '' }}{{ key }} = {{ value }}
+{% endfor %}

@@ -1,0 +1,38 @@
+---
+- name: Does sshd accept them
+  block:
+    - name: Test
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+  rescue:
+    - name: Put the settings from before back
+      ansible.builtin.shell:
+        cmd: "f=/etc/ssh/sshd_config.d/00-host-hardening.conf; if [ -e {{ hardening_state }}/ssh.previous ]; then cp -a {{ hardening_state }}/ssh.previous $f; else rm -f $f; fi"
+      changed_when: true
+    - name: Stop
+      ansible.builtin.fail:
+        msg: "sshd refused the new settings. The old ones are back and SSH was not reloaded."
+
+- name: Remote machine, prepare the way back
+  ansible.builtin.include_tasks: rollback_arm.yml
+  vars:
+    rollback_command: >-
+      f=/etc/ssh/sshd_config.d/00-host-hardening.conf; p={{ hardening_state }}/ssh.previous;
+      if [ -e $p ]; then cp -a $p $f; else rm -f $f; fi; systemctl reload {{ hardening_ssh_unit }}
+  when: hardening_remote | bool
+
+- name: Is the server running
+  ansible.builtin.command: systemctl is-active {{ hardening_ssh_unit }}
+  register: _active
+  changed_when: false
+  failed_when: false
+
+- name: Reload SSH
+  ansible.builtin.systemd_service:
+    name: "{{ hardening_ssh_unit }}"
+    state: reloaded
+  when: _active.stdout == 'active'
+
+- name: Remote machine, test a new login
+  ansible.builtin.include_tasks: rollback_disarm.yml
+  when: hardening_remote | bool

@@ -1,0 +1,87 @@
+---
+- name: A build cannot be simulated
+  ansible.builtin.assert:
+    that: not ansible_check_mode
+    fail_msg: "Leave out --check for the build"
+    quiet: true
+
+- name: Build tools, Rocky
+  become: true
+  ansible.builtin.dnf:
+    name: "{{ kernel_tools_rocky }}"
+    enablerepo: "{{ 'crb' if kernel_btf | bool else omit }}"
+    state: present
+  when: kernel_rocky | bool
+
+- name: Build tools, Debian and Ubuntu
+  become: true
+  ansible.builtin.apt:
+    name: "{{ kernel_tools_debian }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: not kernel_rocky | bool
+
+- name: Folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ kernel_dir }}"
+    - "{{ kernel_dir }}/packages"
+
+- name: Newest release
+  ansible.builtin.include_tasks: newest.yml
+  when: not kernel_tag or kernel_from_ubuntu | bool
+
+- name: Which version is built
+  ansible.builtin.set_fact:
+    kernel_release: "{{ kernel_tag if kernel_tag else kernel_newest }}"
+    kernel_ubuntu_version: "{{ (kernel_ubuntu_source if kernel_ubuntu_source else kernel_newest_upstream) if kernel_from_ubuntu | bool else '' }}"
+
+- name: Is there such a release
+  ansible.builtin.assert:
+    that:
+      - kernel_release.startswith('v' ~ kernel_system.series ~ '.')
+      - not kernel_from_ubuntu | bool or kernel_release == kernel_ubuntu_patch
+    fail_msg: "{{ kernel_release | default('Nothing', true) }} does not belong to the series {{ kernel_system.series }}"
+    quiet: true
+
+- name: Name of the kernel
+  ansible.builtin.set_fact:
+    kernel_kv: >-
+      {{ ('6.8.12-' ~ kernel_ubuntu_version.split('-')[1].split('.')[0] ~ '-' ~ kernel_release.split('-')[1]) if kernel_from_ubuntu | bool else kernel_release[1:] }}-{{ kernel_variant
+      }}{{ '.sig' if kernel_base == 'sig' and ansible_facts.distribution_major_version == '9' and kernel_rocky | bool else ''
+      }}{{ '.' ~ kernel_build_number if kernel_build_number | int != 1 else '' }}
+    kernel_src: "{{ kernel_dir }}/src-{{ 'v' ~ kernel_ubuntu_version if kernel_from_ubuntu | bool else kernel_release }}"
+
+- name: Folder of this build
+  ansible.builtin.set_fact:
+    kernel_out: "{{ kernel_dir }}/build-{{ kernel_kv }}"
+
+- name: Is it built already
+  ansible.builtin.stat:
+    path: "{{ kernel_dir }}/packages/{{ kernel_kv }}.kv"
+  register: _built
+
+- name: Already built
+  ansible.builtin.debug:
+    msg: "{{ kernel_kv }} is in {{ kernel_dir }}/packages. To build it again, add -e kernel_build_number=2"
+  when: _built.stat.exists
+
+- name: Source, configuration, compiler, packages
+  when: not _built.stat.exists
+  block:
+    - name: Source
+      ansible.builtin.include_tasks: "source{{ '_ubuntu' if kernel_from_ubuntu | bool else '' }}.yml"
+
+    - name: Base configuration
+      ansible.builtin.include_tasks: base_{{ ansible_facts.distribution | lower }}{{ ansible_facts.distribution_major_version }}.yml
+      when: not kernel_config
+
+    - name: Configuration
+      ansible.builtin.include_tasks: configure.yml
+
+    - name: Compile and make packages
+      ansible.builtin.include_tasks: "package_{{ 'rpm' if kernel_rocky | bool else 'deb' }}.yml"

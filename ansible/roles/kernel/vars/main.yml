@@ -1,0 +1,30 @@
+kernel_hardened_url: https://github.com/anthraxx/linux-hardened
+kernel_upstream_url: https://github.com/gregkh/linux
+kernel_key_fingerprint: E240B57E2C4630BA768E2F26FC1B547C8D8172C8      # Levente Polyak (anthraxx)
+
+# only long-term kernels, and on Ubuntu the 6.8 of Ubuntu itself
+kernel_systems:
+  Rocky-9: {series: "6.1", tag: el9, lsm: SECURITY_SELINUX}
+  Rocky-10: {series: "6.12", tag: el10, lsm: SECURITY_SELINUX}
+  Debian-13: {series: "6.12", tag: deb13, lsm: SECURITY_APPARMOR}
+  Ubuntu-24: {series: "6.8", tag: noble, lsm: SECURITY_APPARMOR}
+kernel_system: "{{ kernel_systems[ansible_facts.distribution ~ '-' ~ ansible_facts.distribution_major_version] | combine({'series': kernel_series | string} if kernel_series else {}) }}"
+kernel_from_ubuntu: "{{ ansible_facts.distribution == 'Ubuntu' and kernel_system.series == '6.8' }}"      # Ubuntu's own source plus the hardening patch
+kernel_ubuntu_patch: v6.8.12-hardened1
+kernel_ubuntu_patch_sha256: 56176e7d661e02943ba046180bc60ecd39976bd9aa09f546e1c69315bd491bbb
+kernel_rocky: "{{ ansible_facts.distribution == 'Rocky' }}"
+
+kernel_elrepo_commit: afad4a915e329f7bc95febf61c1bdd04fbb8e498
+kernel_elrepo_file: kernel-lt/el9/config-6.1.196-x86_64
+kernel_elrepo_sha256: 90d736c09320b06821b855eb1b77a50ddaf22df1db2c7790579f139fe4918f74
+kernel_sig_package: kernel-lts-6.1
+
+kernel_tools_rocky: >-
+  {{ ['gcc', 'make', 'bc', 'bison', 'flex', 'openssl', 'openssl-devel', 'elfutils-libelf-devel', 'perl', 'python3', 'rsync', 'cpio', 'kmod', 'rpm-build', 'git', 'gnupg2',
+      'tar', 'xz', 'zstd', 'bzip2', 'findutils', 'diffutils', 'gawk', 'hostname', 'dnf-plugins-core'] + (['dwarves'] if kernel_btf | bool else []) }}
+kernel_tools_debian: >-
+  {{ ['build-essential', 'bc', 'bison', 'flex', 'libssl-dev', 'libelf-dev', 'libdw-dev', 'rsync', 'cpio', 'kmod', 'debhelper', 'python3', 'perl', 'git', 'gnupg',
+      'xz-utils', 'zstd', 'ca-certificates'] + (['patch', 'curl', 'bzip2'] if ansible_facts.distribution == 'Ubuntu' else []) + (['dwarves'] if kernel_btf | bool else []) }}
+kernel_rpm_version: "{{ kernel_kv.split('-')[0] }}"
+kernel_rpm_release: "{{ kernel_build_number }}.{{ kernel_kv.split('-', 1)[1] | replace('-', '.') }}.{{ kernel_system.tag }}"
+kernel_deb_version: "{{ kernel_kv.split('-')[0] }}-{{ kernel_build_number }}"

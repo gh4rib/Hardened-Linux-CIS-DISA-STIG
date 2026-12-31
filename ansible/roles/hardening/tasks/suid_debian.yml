@@ -1,0 +1,22 @@
+---
+# dpkg-statoverride keeps the rights after package updates.
+- name: Which programs
+  ansible.builtin.include_tasks: suid_paths.yml
+
+- name: Take the setuid rights, and give them back to programs that are not on the list any more
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      s={{ hardening_state }}; touch $s/suid.ours; list=' {{ hardening_suid_paths | join(' ') }} '
+      for p in $list; do
+        if { [ -u $p ] || [ -g $p ]; } && ! dpkg-statoverride --list $p >/dev/null; then
+          dpkg-statoverride --update --add root root 0755 $p; echo $p >> $s/suid.ours; echo "restricted $p"; fi
+      done
+      for p in $(cat $s/suid.ours); do
+        case "$list" in *" $p "*) ;; *)
+          dpkg-statoverride --remove $p >/dev/null 2>&1 || true
+          awk -v p="$p" '$3==p{print $1, $2}' $s/suid.before | while read -r m o; do chown "$o" $p; chmod "$m" $p; done
+          sed -i "\|^$p\$|d" $s/suid.ours; echo "put back $p";; esac
+      done
+  register: _suidd
+  changed_when: _suidd.stdout | length > 0

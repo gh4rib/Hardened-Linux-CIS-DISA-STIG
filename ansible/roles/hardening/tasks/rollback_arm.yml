@@ -1,0 +1,17 @@
+---
+# rollback_command: runs on the machine after some minutes, unless rollback_disarm.yml stops it.
+- name: Write the way back
+  ansible.builtin.copy:
+    content: "#!/bin/sh\n# {{ hardening_mark }}\n{{ rollback_command }}\n"
+    dest: "{{ hardening_state }}/rollback.sh"
+    mode: "0700"
+  changed_when: false
+
+- name: Start the timer
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      systemctl stop host-hardening-rollback.timer 2>/dev/null || true
+      systemctl reset-failed host-hardening-rollback.service 2>/dev/null || true
+      systemd-run --unit=host-hardening-rollback --on-active={{ hardening_rollback_seconds }}s /bin/sh {{ hardening_state }}/rollback.sh
+  changed_when: false

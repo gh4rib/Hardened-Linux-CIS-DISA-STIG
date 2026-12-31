@@ -1,0 +1,114 @@
+---
+- name: What does PAM look like now
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      c=no; if authselect check >/dev/null 2>&1; then c=yes; fi
+      cp=no; if [ -n "$(control password-policy 2>/dev/null)" ]; then cp=yes; fi
+      pq=no; if grep -q pam_passwdqc /etc/pam.d/system-auth; then pq=yes; fi
+      fl=no; if grep -q pam_faillock /etc/pam.d/system-auth && grep -q pam_faillock /etc/pam.d/password-auth; then fl=yes; fi
+      mod=no; if rpm -q pam_passwdqc >/dev/null 2>&1; then mod=yes; fi
+      printf '{"clean":"%s","control_policy":"%s","passwdqc":"%s","faillock":"%s","module":"%s","profile":"%s"}' $c $cp $pq $fl $mod "$(authselect current --raw 2>/dev/null)"
+  register: _pam
+  changed_when: false
+  check_mode: false
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    _pam_now: "{{ _pam.stdout | from_json }}"
+
+- name: Note that PAM was edited by hand
+  ansible.builtin.set_fact:
+    hardening_notes: "{{ hardening_notes + ['PAM files were edited by hand, so the passphrase policy and the lockout were skipped. See: authselect check'] }}"
+  when:
+    - _pam_now.clean == 'no'
+    - (hardening_passwdqc | bool and _pam_now.passwdqc == 'no') or (hardening_faillock | bool and _pam_now.faillock == 'no')
+
+# --- passphrases: SIG's control tool on Rocky 9 if it is there, otherwise a copy of the authselect profile
+- name: Passphrase policy with control
+  ansible.builtin.include_tasks: control.yml
+  vars:
+    control_settings: [{name: password-policy, want: "{{ 'passwdqc' if hardening_passwdqc | bool else 'before' }}"}]
+  when: _pam_now.control_policy == 'yes'
+
+- name: Passphrase policy with authselect
+  when:
+    - hardening_passwdqc | bool
+    - _pam_now.control_policy == 'no'
+    - _pam_now.passwdqc == 'no'
+    - _pam_now.clean == 'yes'
+    - _pam_now.module == 'yes'
+  block:
+    - name: Make a profile with passwdqc and use it
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -e; cur='{{ _pam_now.profile }}'; base="${cur%% *}"; feats="${cur#"$base"}"; d=/etc/authselect/custom/passwdqc
+          case "$base" in custom/*) echo "skipped, you use $base. Put pam_passwdqc in that profile yourself."; exit 0;; esac
+          [ -d $d ] || authselect create-profile passwdqc --base-on "$base" --symlink-meta --symlink-nsswitch --symlink-dconf >/dev/null
+          for f in $d/system-auth $d/password-auth; do
+            sed -E -i 's|^password([[:space:]]+)requisite([[:space:]]+)pam_pwquality\.so[^{]*|password\1requisite\2pam_passwdqc.so config=/etc/passwdqc.conf |' $f
+            grep -qE '^password[[:space:]]+requisite[[:space:]]+pam_passwdqc\.so' $f || { rm -rf $d; echo "skipped, no pam_pwquality line found"; exit 0; }
+          done
+          [ -e {{ hardening_state }}/authselect.before ] || echo "$cur" > {{ hardening_state }}/authselect.before
+          authselect select custom/passwdqc $feats --backup=before-host-hardening-ansible >/dev/null; echo changed
+      register: _pq
+      changed_when: "'changed' in _pq.stdout"
+
+- name: Back to the profile from before
+  ansible.builtin.include_tasks: authselect_back.yml
+  when: not hardening_passwdqc | bool
+
+# --- lockout
+- name: Lockout on
+  when: hardening_faillock | bool
+  block:
+    - name: Save the original file
+      ansible.builtin.include_tasks: keep_original.yml
+      vars:
+        keep: [/etc/security/faillock.conf]
+    - name: Lockout settings
+      ansible.builtin.template:
+        src: faillock.conf.j2
+        dest: /etc/security/faillock.conf
+        mode: "0644"
+    - name: Turn it on in PAM
+      ansible.builtin.shell:
+        cmd: "authselect enable-feature with-faillock >/dev/null && touch {{ hardening_state }}/faillock.ours"
+      when: _pam_now.faillock == 'no' and _pam_now.clean == 'yes'
+      changed_when: true
+
+- name: Lockout off
+  when: not hardening_faillock | bool
+  block:
+    - name: Turn it off in PAM, if this role turned it on
+      ansible.builtin.shell:
+        cmd: "authselect disable-feature with-faillock >/dev/null; rm -f {{ hardening_state }}/faillock.ours"
+        removes: "{{ hardening_state }}/faillock.ours"
+      changed_when: true
+    - name: Original settings
+      ansible.builtin.include_tasks: restore_original.yml
+      vars:
+        restore: [/etc/security/faillock.conf]
+
+# --- cost of the password hash
+- name: Hash cost with control, Rocky 9
+  ansible.builtin.include_tasks: control.yml
+  vars:
+    control_settings: [{name: password-hash, want: "{{ 'before' if hardening_password_cost | int == 0 else ('yescrypt8' if hardening_password_cost | int == 8 else 'yescrypt') }}"}]
+  when: hardening_id == 'rocky9' and _control.rc == 0
+
+- name: Hash cost in the authselect profile, Rocky 10
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -e; want='{{ ' rounds=' ~ hardening_password_cost if hardening_password_cost | int > 0 else '' }}'; n=0
+      case "$(authselect current --raw 2>/dev/null)" in custom/passwdqc*) ;; *) exit 0;; esac
+      for f in /etc/authselect/custom/passwdqc/system-auth /etc/authselect/custom/passwdqc/password-auth; do
+        if [ "$(grep -E '^password.*pam_unix' $f | grep -oE ' rounds=[0-9]+' || true)" != "$want" ]; then
+          sed -E -i "/^password.*pam_unix\.so/{s/ rounds=[0-9]+//;s/(pam_unix\.so)/\1$want/}" $f; n=1; fi
+      done
+      if [ $n = 1 ]; then authselect apply-changes >/dev/null; echo changed; fi
+  register: _rounds
+  changed_when: "'changed' in _rounds.stdout"
+  when: hardening_id == 'rocky10'

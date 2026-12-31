@@ -1,0 +1,43 @@
+---
+- name: Is this system supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution ~ '-' ~ ansible_facts.distribution_major_version in kernel_systems
+      - ansible_facts.architecture == 'x86_64'
+      - ansible_facts.distribution != 'Ubuntu' or ansible_facts.distribution_version == '24.04'
+      - not kernel_series or (ansible_facts.distribution == 'Ubuntu' and kernel_series | string in ['6.8', '6.6', '6.12'])
+      - not kernel_ubuntu_source or (kernel_from_ubuntu | bool and kernel_ubuntu_source is match('^6[.]8[.]0-[0-9]+[.][0-9]+$'))
+      - kernel_base in ['elrepo', 'sig']
+      - kernel_variant in ['host', 'vm']
+      - kernel_modules in ['all', 'local']
+      - kernel_tag == '' or kernel_tag is match('^v[0-9]+[.][0-9]+[.][0-9]+-hardened[0-9]+$')
+      - kernel_version == '' or kernel_version is match('^[0-9.]+(-[0-9]+)?-hardened[0-9]+-[a-z0-9.]+$')
+      - kernel_builder == '' or kernel_builder in groups['all']
+    fail_msg: "Rocky Linux 9, Rocky Linux 10, Debian 13 and Ubuntu 24.04 on x86_64 only. If that fits, one of the kernel_ settings has a wrong value, see roles/kernel/defaults/main.yml"
+    quiet: true
+
+- name: Where the packages are
+  ansible.builtin.set_fact:
+    kernel_dir: "{{ kernel_work }}"
+    kernel_source_host: "{{ kernel_builder if kernel_builder else inventory_hostname }}"
+
+- name: Installed hardened kernels and Secure Boot
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      export LC_ALL=C PATH="/usr/sbin:/sbin:$PATH"
+      {% if kernel_rocky | bool %}
+      list="$(rpm -q --provides kernel-hardened 2>/dev/null | sed -n 's/^kernel-hardened-uname-r(\(.*\))$/\1/p' | sort -V)"
+      {% else %}
+      list="$(dpkg-query -W -f '${db:Status-Status} ${Package}\n' 'linux-image-*-hardened*' 2>/dev/null | sed -n 's/^installed linux-image-//p' | sort -V)"
+      {% endif %}
+      f="$(find /sys/firmware/efi/efivars -name 'SecureBoot-*' 2>/dev/null | head -1)"; sb=false
+      if [ -n "$f" ] && [ "$(od -An -t u1 -j4 -N1 "$f" 2>/dev/null | tr -d ' ')" = 1 ]; then sb=true; fi
+      printf '{"installed":[%s],"secure_boot":%s,"running":"%s"}' "$(for v in $list; do echo "\"$v\""; done | paste -sd,)" $sb "$(uname -r)"
+  register: _kernel_now
+  changed_when: false
+  check_mode: false
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    kernel_now: "{{ _kernel_now.stdout | from_json }}"

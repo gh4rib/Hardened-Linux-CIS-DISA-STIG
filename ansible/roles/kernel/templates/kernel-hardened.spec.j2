@@ -1,0 +1,40 @@
+# The kernel's own spec calls the package "kernel". dnf would then think Rocky's kernel is old and stop updating it.
+%define _build_id_links none
+%define debug_package %{nil}
+%define __os_install_post %{nil}
+%define __requires_exclude .*
+%global __brp_mangle_shebangs %{nil}
+Name: kernel-hardened
+Version: {{ kernel_rpm_version }}
+Release: {{ kernel_rpm_release }}
+Summary: Long-term Linux kernel with the linux-hardened patch
+License: GPL-2.0-only
+URL: {{ kernel_hardened_url }}
+AutoReqProv: no
+Provides: installonlypkg(kernel)
+Provides: kernel-hardened-uname-r({{ kernel_kv }})
+%description
+linux-hardened {{ kernel_kv }}, built on {{ inventory_hostname }} with Ansible.
+%package devel
+Summary: Files to build modules for kernel-hardened {{ kernel_kv }}
+AutoReqProv: no
+Provides: installonlypkg(kernel)
+%description devel
+Headers and build files for {{ kernel_kv }}.
+%prep
+%build
+%install
+cp -a "{{ kernel_out }}/stage/." "%{buildroot}/"
+%posttrans
+depmod -a {{ kernel_kv }} || :
+if command -v kernel-install >/dev/null 2>&1; then kernel-install add {{ kernel_kv }} /lib/modules/{{ kernel_kv }}/vmlinuz || :; fi
+%preun
+if command -v kernel-install >/dev/null 2>&1; then kernel-install remove {{ kernel_kv }} /lib/modules/{{ kernel_kv }}/vmlinuz || :; fi
+%postun
+rm -rf /lib/modules/{{ kernel_kv }}
+%files
+%defattr(-,root,root)
+/lib/modules/{{ kernel_kv }}
+%files devel
+%defattr(-,root,root)
+/usr/src/kernels/{{ kernel_kv }}

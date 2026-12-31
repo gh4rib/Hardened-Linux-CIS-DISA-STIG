@@ -1,6 +1,6 @@
 # The shell scripts
 
-Read [README.md](README.md) first. Step by step for your system: [rocky9.md](rocky9.md), [rocky10.md](rocky10.md), [debian13.md](debian13.md).
+Read [README.md](README.md) first. Step by step for your system: [rocky9.md](rocky9.md), [rocky10.md](rocky10.md), [debian13.md](debian13.md), [ubuntu2404.md](ubuntu2404.md).
 For many machines there are playbooks: [ansible/README.md](ansible/README.md).
 
 | System | Hardened kernel | Everything else |
@@ -8,6 +8,7 @@ For many machines there are playbooks: [ansible/README.md](ansible/README.md).
 | Rocky Linux 9 | `rocky9-kernel.sh` | `rocky9-hardening.sh` |
 | Rocky Linux 10 | `rocky10-kernel.sh` | `rocky10-hardening.sh` |
 | Debian 13 | `debian13-kernel.sh` | `debian13-hardening.sh` |
+| Ubuntu 24.04 | `ubuntu2404-kernel.sh` | `ubuntu2404-hardening.sh` |
 
 Each script is one file and needs no other. The two scripts of a system are independent. `./SCRIPT help` shows all commands.
 
@@ -40,6 +41,8 @@ Behind a local proxy: `sudo PROXY=http://127.0.0.1:PORT ./SCRIPT apply`, and `PR
 |---|---|---|
 | `MODULES` | `all`, `local` | `all`: every driver, can take hours, about 25 GB. `local`: fast, about 8 GB, for this machine only |
 | `VARIANT` | `host`, `vm` | `vm` is for guests: no KVM, no physical drivers |
+| `SERIES` | `6.8`, `6.6`, `6.12` | Ubuntu only: `6.8` = Ubuntu's own kernel with the hardening patch, the others are long-term kernels of kernel.org. See [ubuntu2404.md](ubuntu2404.md) |
+| `UBUNTU` | `6.8.0-163.163` | Ubuntu only: a certain version of Ubuntu's source. Default: the newest |
 | `BASE` | `elrepo`, `sig` | Rocky 9 only: whose configuration is used, see [rocky9.md](rocky9.md) |
 | `USERNS` | `1`, `0` | Namespaces for normal users. `host`: 1, `vm`: 0 |
 | `BTF` | `0`, `1` | For bpftrace. Needs much more memory and disk |
@@ -59,7 +62,7 @@ Behind a local proxy: `sudo PROXY=http://127.0.0.1:PORT ./SCRIPT apply`, and `PR
 | `baseline` | Creates the AIDE baseline |
 | `virt` | Installs QEMU/KVM on this host |
 | `lockdown plan\|audit\|apply cis1\|cis2\|stig` | CIS and STIG with ansible-lockdown |
-| `scap-scan cis1\|cis2\|stig\|cui` | Audit with OpenSCAP. Debian: only `cis1` and `cis2` |
+| `scap-scan cis1\|cis2\|stig\|cui` | Audit with OpenSCAP. Debian: only `cis1` and `cis2`. Ubuntu: also `stig` |
 | `grub-password`, `fips` | See the guide of your system |
 | `undo` | Puts the settings back. Packages, the firewall and ansible-lockdown changes stay |
 
@@ -167,6 +170,17 @@ If `apply` stops halfway, read the `[stop]` line, fix it, and run `apply` again.
 
 Tested in emulators, not on real hardware. The package servers of Rocky, ELRepo and Debian were not reachable where this was made.
 
+**Ubuntu 24.04** went through the whole way on a virtual machine with Ubuntu's real packages, real GRUB and real restarts:
+
+- Kernel script: `check`, `build` (`SERIES=6.8 MODULES=local`), `install`, `try`, back to the old kernel, `try` again, `confirm`, `remove`. LKRG was built for it by DKMS.
+- Hardening script, profile `desktop`, on the hardened kernel: `apply`, a second `apply` changed nothing, restart, `verify`: 17 PASS, 0 FAIL.
+- With all of it active: rootless Podman, three KVM guests, the ZFS 2.4.5 modules, AppArmor on, no failed service, no LKRG alert.
+- The other profiles and options were tested with an earlier version on Ubuntu's normal kernel. Since then only the CIS and STIG part has changed.
+- The hardening patch on older versions of Ubuntu's source: 155 fits with one changed line next to it, 124 is refused, as it should be.
+- `SERIES=6.6`, `SERIES=6.12`, `VARIANT=vm` and `MODULES=all`: the configurations are valid, but nothing was compiled.
+
+The other three systems:
+
 | | Rocky 9, 6.1 | Rocky 10, 6.12 | Debian 13, 6.12 |
 |---|---|---|---|
 | Signature of the source checked. Four manipulated sources were refused (Debian script, same code everywhere) | yes | yes | yes |
@@ -187,7 +201,7 @@ So the rest of `apply` and `verify` on Debian are untested. Try it in a virtual 
 
 **Not tested at all:**
 
-- ansible-lockdown: no rule was applied, no audit was run. A dry run with Ansible gets through the start checks of the roles, no further.
+- ansible-lockdown, on all systems: no rule was applied, no audit was run. A dry run with Ansible gets through the start checks of the roles, no further.
 - OpenSCAP on Rocky and Debian.
 - Kernels with `MODULES=all` and `VARIANT=vm`: the configurations are valid, but they were not compiled to the end.
 - `BASE=sig` with SIG's real source package. A stand-in with a Fedora 6.1 configuration was used.

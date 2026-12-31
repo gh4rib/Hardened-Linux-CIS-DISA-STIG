@@ -1,0 +1,16 @@
+hardening_libdir: /usr/lib64
+hardening_libc: /lib64/libc.so.6
+hardening_ssh_unit: sshd
+hardening_aide_db: /var/lib/aide/aide.db.gz
+hardening_sysctl_skip: []
+hardening_malloc_optout: []     # the SIG package already has the workarounds for sssd, php and pcsd
+hardening_packages: >-
+  {{ ['git', 'mokutil', 'policycoreutils-python-utils', 'authselect']
+     + (['openssh-server'] if hardening_ssh | bool and hardening_profile != 'desktop' else [])
+     + (['firewalld'] if hardening_firewall | bool else [])
+     + (['audit'] if hardening_audit | bool else [])
+     + (['usbguard'] if hardening_usbguard | bool else [])
+     + (['aide'] if hardening_aide | bool else [])
+     + (['dnf-automatic'] if hardening_auto_updates | bool else [])
+     + (['podman'] if hardening_containers | bool else []) }}
+hardening_packages_optional: [passwdqc, passwdqc-utils, pam_passwdqc, control, control-pam, control-shadow-utils, control-util-linux, hardened_malloc, lkrg-logger]

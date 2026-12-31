@@ -1,0 +1,35 @@
+---
+# Rocky 10 has no control package. systemd-tmpfiles sets the rights now and at every start.
+- name: Which programs
+  ansible.builtin.include_tasks: suid_paths.yml
+
+- name: Rules for systemd-tmpfiles
+  ansible.builtin.template:
+    src: suid.conf.j2
+    dest: /etc/tmpfiles.d/host-hardening-suid.conf
+    mode: "0644"
+  register: _suidconf
+
+- name: Use them, and give the rights back to programs that are not on the list any more
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      systemd-tmpfiles --create /etc/tmpfiles.d/host-hardening-suid.conf
+      while read -r m o p; do
+        if [ -e "$p" ] && ! grep -qF "z $p " /etc/tmpfiles.d/host-hardening-suid.conf && [ "$(stat -c '%a %U:%G' "$p")" != "$m $o" ]; then
+          chown "$o" "$p"; chmod "$m" "$p"; fi
+      done < {{ hardening_state }}/suid.before
+  when: _suidconf is changed
+  changed_when: true
+
+- name: Take the capability from newuidmap and newgidmap
+  ansible.builtin.shell:
+    cmd: "if [ -n \"$(getcap {{ item }})\" ]; then setcap -r {{ item }}; echo changed; fi"
+  loop: [/usr/bin/newuidmap, /usr/bin/newgidmap]
+  register: _nocap
+  changed_when: "'changed' in _nocap.stdout"
+  when: hardening_restrict_suid | bool and not hardening_user_namespaces | bool
+
+- name: File capabilities for rootless containers
+  ansible.builtin.include_tasks: caps_rocky.yml
+  when: hardening_user_namespaces | bool

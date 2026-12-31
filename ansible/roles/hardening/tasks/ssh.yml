@@ -1,0 +1,67 @@
+---
+- name: SSH settings on
+  when: hardening_ssh | bool and hardening_host.has_sshd
+  block:
+    - name: Folder that sshd needs for its test, and host keys
+      ansible.builtin.shell:
+        cmd: "mkdir -p /run/sshd; ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1 || { ssh-keygen -A; echo created; }"
+      register: _hostkeys
+      changed_when: "'created' in _hostkeys.stdout"
+
+    - name: Are the settings of today valid
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+      check_mode: false
+
+    - name: Which key exchanges does this OpenSSH know
+      ansible.builtin.command: ssh -Q kex
+      register: _kex
+      changed_when: false
+      check_mode: false
+
+    - name: Keep the settings of today for the way back
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          f=/etc/ssh/sshd_config.d/00-host-hardening.conf; p={{ hardening_state }}/ssh.previous
+          if [ -e $f ]; then cp -a $f $p; else rm -f $p; fi
+      changed_when: false
+
+    - name: SSH settings
+      ansible.builtin.template:
+        src: sshd.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-host-hardening.conf
+        mode: "0600"
+      vars:
+        _root_only: "{{ hardening_remote | bool and ansible_facts.env.SUDO_USER is not defined }}"
+        _root_login: "{{ 'prohibit-password' if _root_only | bool or not (hardening_host.admin_has_key or hardening_host.admin_has_password) else 'no' }}"
+        _passwords: "{{ hardening_password_login if hardening_password_login != 'auto' else ('no' if hardening_host.admin_has_key else '') }}"
+        _kex_list: "{{ hardening_kex | select('in', _kex.stdout_lines) | list }}"
+      register: _sshd
+
+    - name: Use the new settings
+      ansible.builtin.include_tasks: ssh_reload.yml
+      when: _sshd is changed and not ansible_check_mode
+
+    - name: Note what was left open
+      ansible.builtin.set_fact:
+        hardening_notes: >-
+          {{ hardening_notes
+             + (['No admin user has an SSH key yet, so the password setting of SSH was left alone. Add a key and run the playbook again.']
+                if hardening_password_login == 'auto' and not hardening_host.admin_has_key else [])
+             + (['Root may still log in with a key, because there is no other admin or Ansible itself logs in as root.']
+                if not (hardening_host.admin_has_key or hardening_host.admin_has_password) or (hardening_remote | bool and ansible_facts.env.SUDO_USER is not defined) else []) }}
+
+- name: SSH settings off
+  when: not hardening_ssh | bool
+  block:
+    - name: Remove the file
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/00-host-hardening.conf
+        state: absent
+      register: _sshd_gone
+    - name: Reload SSH
+      ansible.builtin.systemd_service:
+        name: "{{ hardening_ssh_unit }}"
+        state: reloaded
+      when: _sshd_gone is changed and hardening_host.has_sshd

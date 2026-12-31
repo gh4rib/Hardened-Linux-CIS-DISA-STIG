@@ -1,0 +1,68 @@
+# The profile decides the defaults. Every single setting can be changed for a host or a group.
+hardening_profile: server      # server, desktop, vm
+
+hardening_profiles:
+  server:
+    {hypervisor: auto, containers: true, user_namespaces: true, block_usb_storage: true, block_bluetooth: true,
+     malloc_variant: default, ssh_forwarding: "no", password_cost: 8, coredumps: false, aide: true}
+  desktop:
+    {hypervisor: auto, containers: true, user_namespaces: true, block_usb_storage: false, block_bluetooth: false,
+     malloc_variant: light, ssh_forwarding: "yes", password_cost: 8, coredumps: true, aide: false}
+  vm:
+    {hypervisor: none, containers: false, user_namespaces: false, block_usb_storage: true, block_bluetooth: true,
+     malloc_variant: default, ssh_forwarding: "no", password_cost: 0, coredumps: false, aide: true}
+
+# --- what runs on the machine
+hardening_hypervisor: "{{ hardening_profiles[hardening_profile].hypervisor }}"            # auto, none, kvm, mixed (VirtualBox or VMware)
+hardening_containers: "{{ hardening_profiles[hardening_profile].containers }}"            # keeps Podman and Docker working
+hardening_user_namespaces: "{{ hardening_profiles[hardening_profile].user_namespaces }}"  # false breaks rootless containers and browsers
+
+# --- kernel
+hardening_kernel: true               # sysctl settings, boot arguments and module blocklist
+hardening_nosmt: false               # true turns hyperthreading off on vulnerable CPUs. For hosts with untrusted VMs
+hardening_panic_on_oops: false       # true restarts after a kernel fault instead of continuing
+hardening_extra_boot_args: []        # for example ['intel_iommu=on,igfx_off']
+hardening_block_usb_storage: "{{ hardening_profiles[hardening_profile].block_usb_storage }}"
+hardening_block_bluetooth: "{{ hardening_profiles[hardening_profile].block_bluetooth }}"
+hardening_coredumps: "{{ hardening_profiles[hardening_profile].coredumps }}"
+
+# --- LKRG
+hardening_lkrg: log                  # off, log, enforce. Change to enforce after some days without alerts
+hardening_lkrg_source: auto          # Rocky 9 only: auto, sig, dkms
+hardening_lkrg_log_server: ""        # IPv4 address of a lkrg-logger server
+hardening_lkrg_log_key: ""           # its public key, 64 hex digits
+hardening_alert_mail: ""             # needs a working mail command
+
+# --- hardened_malloc
+hardening_malloc: root               # off, root (programs started by root), all (every program)
+hardening_malloc_variant: "{{ hardening_profiles[hardening_profile].malloc_variant }}"    # light, default (stronger and slower)
+
+# --- SSH
+hardening_ssh: true
+hardening_ssh_password_login: auto   # auto, yes, no. auto turns passwords off only when an admin already has an SSH key
+hardening_ssh_forwarding: "{{ hardening_profiles[hardening_profile].ssh_forwarding }}"    # "yes" or "no", with quotes
+hardening_ssh_pq: true               # prefer post-quantum hybrid key exchange
+hardening_rollback_seconds: 180      # remote machines: SSH and firewall changes undo themselves if Ansible cannot log in again
+hardening_banner: ""                 # text shown before login
+
+# --- accounts
+hardening_passwdqc: true
+hardening_faillock: true             # 15 minutes after 5 wrong passwords, never root
+hardening_password_cost: "{{ hardening_profiles[hardening_profile].password_cost }}"      # yescrypt cost 5 to 9, 0 = leave it alone
+hardening_restrict_suid: true
+hardening_grub_password_hash: ""     # for tools.yml -e tool=grub_password. Create it with grub2-mkpasswd-pbkdf2 or grub-mkpasswd-pbkdf2
+
+# --- services
+hardening_firewall: true
+hardening_audit: true
+hardening_auto_updates: true         # security updates only, never restarts
+hardening_usbguard: false            # allow only the USB devices that are plugged in now
+hardening_aide: "{{ hardening_profiles[hardening_profile].aide }}"
+
+# --- Rocky only
+hardening_crypto_policy: auto        # auto, keep, or a policy name such as DEFAULT:NO-SHA1
+hardening_sig_packages: follow       # Rocky 9, SIG glibc and OpenSSH: follow = newest version wins, pin = the SIG build, off = Rocky only
+
+# --- behaviour
+hardening_reboot: false              # true restarts remote machines when it is needed
+hardening_ignore_script: false       # true: go on although the shell script was used on this machine before

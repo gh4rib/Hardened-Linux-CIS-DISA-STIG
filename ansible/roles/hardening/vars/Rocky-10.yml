@@ -1,0 +1,24 @@
+hardening_libdir: /usr/lib64
+hardening_libc: /lib64/libc.so.6
+hardening_ssh_unit: sshd
+hardening_aide_db: /var/lib/aide/aide.db.gz
+hardening_sysctl_skip: []
+hardening_malloc_cc: gcc
+hardening_malloc_cxx: g++
+hardening_malloc_packages: [gcc, gcc-c++, make, git]
+hardening_malloc_optout: [sssd.service, php-fpm.service, pcsd.service]
+hardening_packages: >-
+  {{ ['git', 'mokutil', 'policycoreutils-python-utils', 'authselect']
+     + (['openssh-server'] if hardening_ssh | bool and hardening_profile != 'desktop' else [])
+     + (['firewalld'] if hardening_firewall | bool else [])
+     + (['audit'] if hardening_audit | bool else [])
+     + (['usbguard'] if hardening_usbguard | bool else [])
+     + (['aide'] if hardening_aide | bool else [])
+     + (['dnf-automatic'] if hardening_auto_updates | bool else [])
+     + (['podman'] if hardening_containers | bool else [])
+     + (['passwdqc', 'pam_passwdqc'] if hardening_passwdqc | bool else []) }}
+hardening_packages_optional: [passwdqc-utils]
+hardening_suid_names: >-
+  {{ ['chage', 'gpasswd', 'newgrp', 'write', 'chfn', 'chsh', 'pam_timestamp_check']
+     + (['mount', 'umount', 'unix_chkpwd'] if hardening_profile != 'desktop' else [])
+     + ([] if hardening_user_namespaces | bool else ['newuidmap', 'newgidmap']) }}

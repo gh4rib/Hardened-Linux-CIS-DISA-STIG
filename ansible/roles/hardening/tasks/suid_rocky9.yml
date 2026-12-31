@@ -1,0 +1,28 @@
+---
+# SIG/Security's "control" tool sets the rights, and keeps them after package updates.
+- name: Is the control tool here
+  ansible.builtin.shell:
+    cmd: command -v control
+  register: _control
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Note that it is missing
+  ansible.builtin.set_fact:
+    hardening_notes: "{{ hardening_notes + ['SIG control is not installed, so setuid programs and the password hash keep the settings of Rocky.'] }}"
+  when: _control.rc != 0 and hardening_restrict_suid | bool
+
+- name: Restrict helper programs that few people need
+  ansible.builtin.include_tasks: control.yml
+  vars:
+    control_settings: >-
+      {{ (['chage', 'gpasswd', 'newgrp', 'write', 'pam_timestamp_check'] + (['mount', 'unix_chkpwd'] if hardening_profile != 'desktop' else []))
+         | map('community.general.dict_kv', 'name') | map('combine', {'want': 'restricted' if hardening_restrict_suid | bool else 'before'}) | list
+         + [{'name': 'newuidmap', 'want': 'before' if not hardening_restrict_suid | bool else ('public' if hardening_user_namespaces | bool else 'restricted')},
+            {'name': 'newgidmap', 'want': 'before' if not hardening_restrict_suid | bool else ('public' if hardening_user_namespaces | bool else 'restricted')}] }}
+  when: _control.rc == 0
+
+- name: File capabilities for rootless containers
+  ansible.builtin.include_tasks: caps_rocky.yml
+  when: hardening_user_namespaces | bool

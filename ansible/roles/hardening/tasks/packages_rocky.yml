@@ -1,0 +1,101 @@
+---
+- name: Repository packages
+  ansible.builtin.dnf:
+    name: [dnf-plugins-core, epel-release, elrepo-release]
+    state: present
+
+- name: Turn on CRB
+  community.general.dnf_config_manager:
+    name: crb
+    state: enabled
+
+- name: Remi repository
+  ansible.builtin.shell:
+    cmd: "rpm -q remi-release || dnf -y install https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_facts.distribution_major_version }}.rpm"
+  register: _remi
+  changed_when: "'Installed' in _remi.stdout"
+
+- name: Rocky SIG/Security
+  when: hardening_id == 'rocky9'
+  block:
+    - name: SIG/Security package
+      ansible.builtin.dnf:
+        name: rocky-release-security
+        state: present
+
+    - name: Turn on SIG/Security
+      community.general.dnf_config_manager:
+        name: security-common
+        state: enabled
+      ignore_errors: "{{ ansible_check_mode }}"      # in check mode the repository may not be there yet
+
+    - name: Is the SIG build made for this Rocky release
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          for p in glibc openssh; do
+            r="$(dnf -q repoquery --disablerepo='*' --enablerepo=security-common --latest-limit=1 --qf '%{release}' "$p" 2>/dev/null | grep -oE 'el9_[0-9]+' | tail -1)"
+            if [ -z "$r" ] || [ "${r#el9_}" -lt {{ ansible_facts.distribution_version.split('.')[1] | default('0') }} ]; then echo "old: $p ${r:-unknown}"; fi
+          done
+      register: _sig
+      changed_when: false
+      check_mode: false
+      when: hardening_sig_packages == 'pin'
+
+    - name: Note that pinning would block security updates
+      ansible.builtin.set_fact:
+        hardening_notes: "{{ hardening_notes + ['hardening_sig_packages=pin was ignored, SIG has no build for this Rocky release (' ~ _sig.stdout_lines | join(', ') ~ ').'] }}"
+      when: hardening_sig_packages == 'pin' and _sig.stdout | length > 0
+
+    - name: Which glibc and OpenSSH may win
+      vars:
+        _exclude: "{{ 'glibc* openssh* libnsl* nscd* nss_db* nss_hesiod* pam_ssh_agent_auth*' if hardening_sig_off | bool else '' }}"
+        _priority: "{{ 10 if hardening_sig_packages == 'pin' and _sig.stdout | default('') | length == 0 else 99 }}"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          f="$(grep -ls '^\[security-common\]' /etc/yum.repos.d/*.repo | head -1)"; [ -n "$f" ] || exit 0
+          now="$(sed -n 's/^excludepkgs *= *//p' "$f")|$(sed -n 's/^priority *= *//p' "$f" | grep . || echo 99)"
+          if [ "$now" != '{{ _exclude }}|{{ _priority }}' ]; then
+            dnf config-manager --save --setopt='security-common.excludepkgs={{ _exclude }}' --setopt='security-common.priority={{ _priority }}' >/dev/null
+            {% if hardening_sig_off | bool %}dnf -y distro-sync 'glibc*' 'openssh*' >/dev/null{% endif %}
+
+            echo changed
+          fi
+      register: _sigprio
+      changed_when: "'changed' in _sigprio.stdout"
+
+- name: Packages
+  ansible.builtin.dnf:
+    name: "{{ hardening_packages }}"
+    state: present
+
+- name: Packages that may be missing in the repositories
+  ansible.builtin.dnf:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ hardening_packages_optional }}"
+  register: _optional
+  failed_when: false
+
+- name: Note the packages that could not be installed
+  ansible.builtin.set_fact:
+    hardening_notes: "{{ hardening_notes + ['Not available right now, skipped: ' ~ _missing | join(', ')] }}"
+  vars:
+    _missing: "{{ _optional.results | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+  when: _missing | length > 0
+
+- name: SIG glibc and OpenSSH, newest version wins
+  ansible.builtin.dnf:
+    name: ["glibc*", "openssh*"]
+    state: latest      # noqa package-latest
+    update_only: true
+  notify: Restart needed
+  when: hardening_id == 'rocky9' and not hardening_sig_off | bool
+
+- name: Client tools for the SSH server settings
+  ansible.builtin.shell:
+    cmd: "[ ! -x /usr/sbin/sshd ] || command -v ssh || dnf -y install openssh-clients"
+  register: _sshc
+  changed_when: "'Installed' in _sshc.stdout"
+  when: hardening_ssh | bool

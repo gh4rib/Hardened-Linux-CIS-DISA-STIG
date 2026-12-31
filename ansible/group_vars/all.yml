@@ -1,0 +1,19 @@
+# Settings for every machine. For one group or host, put them into the inventory, group_vars/NAME.yml or host_vars/NAME.yml.
+# Everything that is commented out has a default that follows the profile, see roles/hardening/defaults/main.yml.
+
+# A proxy that the TARGET machine can reach. 127.0.0.1 means the target itself, not your computer.
+proxy: ""                                  # for example http://127.0.0.1:10808
+proxy_env: "{{ {'http_proxy': proxy, 'https_proxy': proxy, 'HTTP_PROXY': proxy, 'HTTPS_PROXY': proxy, 'no_proxy': 'localhost,127.0.0.1'} if proxy else {} }}"
+
+# hardening_hypervisor: auto               # auto, none, kvm, or mixed for VirtualBox and VMware
+# hardening_containers: true
+# hardening_lkrg: log                      # off, log, enforce. Start with log
+# hardening_malloc: root                   # off, root, all
+# hardening_ssh_password_login: auto       # auto, yes, no
+# hardening_ssh_forwarding: "no"
+# hardening_reboot: false                  # true: restart remote machines when it is needed
+
+# kernel_base: elrepo                      # Rocky 9 only: elrepo or sig
+# kernel_series: ""                        # Ubuntu only: empty = Ubuntu's own 6.8, or "6.6", "6.12"
+# kernel_modules: all                      # all, or local for this machine only
+# kernel_builder: ""                       # name of one inventory host that builds for all others of the same system

@@ -1,0 +1,48 @@
+---
+# Rocky 9 has a package from SIG/Security. Everywhere else, and for a self-built kernel, LKRG is built with DKMS.
+- name: Which kernel, and what is there already
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      k="$(uname -r)"; kind=distro; case "$k" in *-hardened[0-9]*) kind=hardened;; *.elrepo.*) kind=elrepo;; *-cloud-amd64) kind=cloud;; esac
+      dk=no; if dkms status -m lkrg 2>/dev/null | grep . >/dev/null; then dk=yes; fi
+      built=no; if dkms status -m lkrg -v {{ hardening_lkrg_version }} -k "$k" 2>/dev/null | grep installed >/dev/null && modinfo lkrg >/dev/null 2>&1; then built=yes; fi
+      headers=no; if [ -e "/lib/modules/$k/build/Makefile" ]; then headers=yes; fi
+      printf '{"kernel":"%s","kind":"%s","dkms":"%s","built":"%s","headers":"%s"}' "$k" $kind $dk $built $headers
+  register: _lk
+  changed_when: false
+  check_mode: false
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    _lk_now: "{{ _lk.stdout | from_json }}"
+
+- name: Package from SIG/Security
+  when:
+    - hardening_id == 'rocky9'
+    - hardening_lkrg_source == 'sig' or (hardening_lkrg_source == 'auto' and _lk_now.dkms == 'no' and _lk_now.kind != 'hardened' and not hardening_host.secure_boot)
+  block:
+    - name: Install LKRG
+      ansible.builtin.dnf:
+        name: lkrg
+        state: present
+      register: _lkrg_pkg
+      failed_when: false
+
+    - name: Does it fit the running kernel
+      ansible.builtin.command: modinfo lkrg
+      register: _lkrg_fits
+      changed_when: false
+      failed_when: false
+
+    - name: Stop if only the package is allowed
+      ansible.builtin.fail:
+        msg: "SIG's LKRG does not fit kernel {{ _lk_now.kernel }}. Update and restart, or set hardening_lkrg_source=dkms."
+      when: _lkrg_fits.rc | default(1) != 0 and hardening_lkrg_source == 'sig' and not ansible_check_mode
+
+- name: Build it with DKMS
+  ansible.builtin.include_tasks: lkrg_dkms.yml
+  when:
+    - _lk_now.built == 'no'
+    - _lkrg_fits is not defined or _lkrg_fits is skipped or _lkrg_fits.rc | default(1) != 0
+    - not ansible_check_mode

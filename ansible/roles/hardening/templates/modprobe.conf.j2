@@ -1,0 +1,5 @@
+# {{ hardening_mark }}
+{% for module in hardening_blocked_modules %}
+install {{ module }} /bin/false
+blacklist {{ module }}
+{% endfor %}

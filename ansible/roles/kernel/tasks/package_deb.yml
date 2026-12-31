@@ -1,0 +1,15 @@
+---
+- name: Compile and make the packages
+  ansible.builtin.include_tasks: compile.yml
+  vars:
+    compile_targets: "KDEB_PKGVERSION={{ kernel_deb_version }} bindeb-pkg"
+
+- name: Keep the kernel and its headers      # linux-libc-dev would replace the one of Debian
+  ansible.builtin.shell:
+    chdir: "{{ kernel_dir }}"
+    cmd: |
+      set -e
+      for p in image headers; do mv -f linux-$p-{{ kernel_kv }}_{{ kernel_deb_version }}_amd64.deb packages/; done
+      rm -f linux-libc-dev_{{ kernel_deb_version }}_*.deb linux-*_{{ kernel_deb_version }}_*.changes linux-*_{{ kernel_deb_version }}_*.buildinfo
+      touch "packages/{{ kernel_kv }}.kv"
+  changed_when: true

@@ -1,0 +1,102 @@
+# Not meant to be changed. Settings are in defaults/main.yml.
+hardening_state: /var/lib/host-hardening-ansible
+hardening_mark: "Managed by Ansible, role hardening. Changes here are lost."
+
+hardening_lkrg_version: "1.0.1"
+hardening_lkrg_commit: e18822fc6b91ad5711381e261017018c4fd60a49       # tag v1.0.1
+hardening_malloc_release: "2026121600"
+hardening_malloc_commit: d84693b1e0cf48f1308d672da9824205a967d97b     # tag 2026121600
+
+# --- worked out from the settings and from what probe.yml found
+hardening_remote: "{{ ansible_connection | default('ssh') != 'local' }}"
+hardening_running_vms: >-
+  {{ hardening_hypervisor if hardening_hypervisor != 'auto'
+     else ('mixed' if hardening_host.third_party_hypervisor else ('kvm' if hardening_host.has_kvm else 'none')) }}
+# "off", "yes" and "no" without quotes are true or false in YAML, so both forms are accepted
+hardening_lkrg_on: "{{ hardening_lkrg in ['log', 'enforce'] }}"
+hardening_malloc_on: "{{ hardening_malloc in ['root', 'all'] }}"
+hardening_sig_off: "{{ hardening_sig_packages | string | lower in ['off', 'false', 'no'] }}"
+hardening_forwarding: "{{ 'yes' if hardening_ssh_forwarding | bool else 'no' }}"
+hardening_password_login: "{{ 'auto' if hardening_ssh_password_login == 'auto' else ('yes' if hardening_ssh_password_login | bool else 'no') }}"
+hardening_malloc_lib: "{{ hardening_libdir }}/{{ 'libhardened_malloc.so' if hardening_malloc_variant == 'default' else 'libhardened_malloc-light.so' }}"
+
+# LKRG: validate, enforce, pcfi_validate
+hardening_lkrg_levels: >-
+  {{ ([2, 1, 1] if hardening_lkrg == 'enforce' else [2, 0, 1]) if hardening_running_vms == 'mixed'
+     else ([3, 2, 2] if hardening_lkrg == 'enforce' else [3, 0, 2]) }}
+hardening_lkrg_options: >-
+  {{ ((['kint_validate=2', 'pcfi_validate=1'] if hardening_running_vms == 'mixed' else [])
+      + (['kint_enforce=0', 'pint_enforce=0', 'pcfi_enforce=0', 'umh_enforce=0', 'smep_enforce=0', 'smap_enforce=0'] if hardening_lkrg == 'log'
+         else (['kint_enforce=1'] if hardening_running_vms == 'mixed' else []))
+      + (['net_server_addr=' ~ hardening_lkrg_log_server, 'net_server_pk=' ~ hardening_lkrg_log_key] if hardening_lkrg_log_server else []))
+     | join(' ') }}
+
+hardening_boot_args: >-
+  {{ ['init_on_alloc=1', 'init_on_free=1', 'slab_nomerge', 'page_alloc.shuffle=1', 'randomize_kstack_offset=on', 'vsyscall=none', 'debugfs=off']
+     + (['iommu.passthrough=0', 'iommu.strict=1'] if hardening_profile != 'vm' and not hardening_host.is_vm else [])
+     + (['intel_iommu=on'] if hardening_profile != 'vm' and not hardening_host.is_vm and hardening_host.is_intel else [])
+     + (['kvm.enable_virt_at_load=0'] if hardening_profile != 'vm' and hardening_host.kvm_can_share else [])
+     + ((['proc_mem.force_override=ptrace'] if hardening_profile == 'desktop' else ['proc_mem.force_override=never'])
+        if ansible_facts.kernel is version('6.12', '>=') else [])
+     + (['audit=1', 'audit_backlog_limit=8192'] if hardening_audit | bool else [])
+     + (['mitigations=auto,nosmt'] if hardening_nosmt | bool else [])
+     + hardening_extra_boot_args }}
+
+hardening_sysctl_base:
+  kernel.kptr_restrict: 2
+  kernel.dmesg_restrict: 1
+  kernel.perf_event_paranoid: "{{ hardening_perf_paranoid | default(3) }}"
+  kernel.randomize_va_space: 2
+  kernel.yama.ptrace_scope: "{{ 1 if hardening_profile == 'desktop' else 2 }}"
+  kernel.unprivileged_bpf_disabled: 1
+  net.core.bpf_jit_harden: 2
+  vm.unprivileged_userfaultfd: 0
+  dev.tty.ldisc_autoload: 0
+  dev.tty.legacy_tiocsti: 0
+  fs.protected_symlinks: 1
+  fs.protected_hardlinks: 1
+  fs.protected_fifos: 2
+  fs.protected_regular: 2
+  fs.suid_dumpable: 0
+  net.ipv4.tcp_syncookies: 1
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.conf.default.log_martians: 1
+  net.ipv4.conf.all.rp_filter: 2
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  net.ipv6.conf.all.accept_source_route: 0
+  net.ipv6.conf.default.accept_source_route: 0
+hardening_sysctl: >-
+  {{ hardening_sysctl_base | dict2items | rejectattr('key', 'in', hardening_sysctl_skip) | items2dict
+     | combine({} if hardening_user_namespaces | bool else {'user.max_user_namespaces': 0})
+     | combine({} if hardening_coredumps | bool else {'kernel.core_pattern': '|/bin/false'})
+     | combine({'kernel.panic_on_oops': 1} if hardening_panic_on_oops | bool else {})
+     | combine({'kernel.panic': 60} if (hardening_panic_on_oops | bool or hardening_lkrg == 'enforce') else {}) }}
+
+hardening_blocked_modules: >-
+  {{ ['dccp', 'sctp', 'rds', 'tipc', 'can', 'atm', 'ax25', 'netrom', 'rose', 'cramfs', 'freevxfs', 'jffs2', 'hfs', 'hfsplus', 'firewire-core']
+     + (['usb-storage', 'uas'] if hardening_block_usb_storage | bool else [])
+     + (['bluetooth', 'btusb'] if hardening_block_bluetooth | bool else []) }}
+
+hardening_kex:
+  - mlkem768x25519-sha256
+  - mlkem1024nistp384-sha384
+  - mlkem768nistp256-sha256
+  - sntrup761x25519-sha512
+  - sntrup761x25519-sha512@openssh.com
+  - curve25519-sha256
+  - curve25519-sha256@libssh.org
+  - ecdh-sha2-nistp521
+  - ecdh-sha2-nistp384
+  - ecdh-sha2-nistp256
+  - diffie-hellman-group16-sha512
+  - diffie-hellman-group18-sha512

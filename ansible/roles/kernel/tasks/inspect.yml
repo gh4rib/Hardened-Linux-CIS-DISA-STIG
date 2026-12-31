@@ -1,0 +1,26 @@
+---
+# Finds problems before the restart, not after it. Result: kernel_problems, a list
+- name: Look at the new kernel
+  become: true
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      export PATH="/usr/sbin:/sbin:$PATH"; kv={{ kernel_kv }}
+      [ -s "/lib/modules/$kv/modules.dep" ] || echo "problem: /lib/modules/$kv is missing or incomplete"
+      ls /boot/init*"$kv"* >/dev/null 2>&1 || echo "problem: there is no initramfs for $kv in /boot"
+      fs="$(findmnt -no FSTYPE /)"; modinfo -k "$kv" "$fs" >/dev/null 2>&1 || echo "problem: the root file system is $fs, and $kv has no $fs module. It would NOT start"
+      miss=""; while read -r m _; do modinfo -k "$kv" "$m" >/dev/null 2>&1 || miss="$miss $m"; done < /proc/modules
+      [ -z "$miss" ] || echo "note: loaded now, but not in the new kernel:$miss. Modules from DKMS must support it"
+  register: _inspect
+  changed_when: false
+
+- name: Notes
+  ansible.builtin.debug:
+    msg: "{{ _inspect.stdout_lines }}"
+  when: _inspect.stdout | length > 0
+
+- name: Keep the problems
+  ansible.builtin.set_fact:
+    kernel_problems: >-
+      {{ _inspect.stdout_lines | select('match', '^problem: ') | list
+         + (['problem: Secure Boot is on, and this kernel is not signed. Turn Secure Boot off in the firmware first'] if kernel_now.secure_boot else []) }}

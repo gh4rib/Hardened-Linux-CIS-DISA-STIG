@@ -1,0 +1,77 @@
+---
+- name: Which build
+  ansible.builtin.include_tasks: find_build.yml
+
+- name: Not over the running kernel
+  ansible.builtin.assert:
+    that: kernel_now.running != kernel_kv or kernel_kv in kernel_now.installed
+    fail_msg: "{{ kernel_kv }} is running right now. Build it again with -e kernel_build_number=2, that installs next to it."
+    quiet: true
+
+- name: "Install {{ kernel_kv }}"
+  when: kernel_kv not in kernel_now.installed
+  block:
+    - name: Bring the packages from the building machine
+      when: kernel_source_host != inventory_hostname
+      block:
+        - name: Fetch them to your computer
+          delegate_to: "{{ kernel_source_host }}"
+          ansible.builtin.fetch:
+            src: "{{ item }}"
+            dest: "{{ playbook_dir }}/packages/"
+            flat: true
+          loop: "{{ kernel_files }}"
+          throttle: 1
+        - name: Folder on this machine
+          ansible.builtin.file:
+            path: "{{ kernel_dir }}/packages"
+            state: directory
+            mode: "0755"
+        - name: Copy them to this machine
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/packages/{{ item | basename }}"
+            dest: "{{ kernel_dir }}/packages/"
+            mode: "0644"
+          loop: "{{ kernel_files }}"
+
+    - name: Rocky
+      when: kernel_rocky | bool
+      become: true
+      block:
+        - name: Default kernel before
+          ansible.builtin.command: grubby --default-kernel
+          register: _old
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Install the packages      # built by you, so they are not signed
+          ansible.builtin.dnf:
+            name: "{{ _local_files }}"
+            state: present
+            disablerepo: "*"
+            disable_gpg_check: true
+            allow_downgrade: true
+
+    - name: Debian and Ubuntu      # headers first, so that DKMS can build when the kernel package runs its scripts
+      become: true
+      ansible.builtin.command: "dpkg -i {{ _local_files | join(' ') }}"
+      changed_when: true
+      when: not kernel_rocky | bool
+
+    - name: DKMS modules, initramfs and boot menu
+      ansible.builtin.include_tasks:
+        file: "boot_{{ 'rocky' if kernel_rocky | bool else 'debian' }}.yml"
+        apply:
+          become: true
+      when: not ansible_check_mode
+  vars:
+    _local_files: "{{ kernel_files | map('basename') | map('regex_replace', '^', kernel_dir ~ '/packages/') | list }}"
+
+- name: Will it start
+  ansible.builtin.include_tasks: inspect.yml
+  when: not ansible_check_mode
+
+- name: What is next
+  ansible.builtin.debug:
+    msg: "{{ (kernel_problems | default([])) + ['The default is still the old kernel. ' ~ ('Fix the problems above first.' if kernel_problems | default([]) | length > 0 else 'Next: kernel_action=try, then restart.')] }}"

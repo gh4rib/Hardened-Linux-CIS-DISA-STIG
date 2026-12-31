@@ -1,0 +1,42 @@
+---
+- name: Is this system supported
+  ansible.builtin.assert:
+    that:
+      - hardening_id in ['rocky9', 'rocky10', 'debian13', 'ubuntu24']
+      - hardening_id != 'ubuntu24' or ansible_facts.distribution_version == '24.04'
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: "This role is for Rocky Linux 9, Rocky Linux 10, Debian 13 and Ubuntu 24.04 on x86_64"
+    quiet: true
+
+- name: Do the settings fit together
+  ansible.builtin.assert:
+    that:
+      - not (hardening_malloc == 'all' and hardening_running_vms == 'mixed')
+      - not (hardening_lkrg_log_server and not hardening_lkrg_log_key)
+      - not (hardening_password_login == 'no' and not hardening_host.admin_has_key)
+    fail_msg: >-
+      One of these is wrong. hardening_malloc=all does not go with VirtualBox or VMware, use root.
+      hardening_lkrg_log_server also needs hardening_lkrg_log_key.
+      hardening_ssh_password_login=no needs an admin user with an SSH key, or you lock yourself out.
+    quiet: true
+
+- name: Was the shell script used here before
+  ansible.builtin.stat:
+    path: /var/lib/host-hardening/manifest
+  register: _script
+
+- name: Script and playbook must not manage the same files
+  ansible.builtin.assert:
+    that: not _script.stat.exists or _script.stat.size == 0 or hardening_ignore_script | bool
+    fail_msg: >-
+      This machine was hardened with the shell script. Run its "undo" command first and restart, then use the playbook.
+      Otherwise the playbook would keep the script's files as if they were the originals.
+    quiet: true
+
+- name: Folder for original files and notes
+  ansible.builtin.file:
+    path: "{{ hardening_state }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"

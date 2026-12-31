@@ -1,0 +1,9 @@
+---
+- name: Configuration of the newest Debian kernel on this machine
+  ansible.builtin.shell:
+    cmd: |
+      f="$(find /boot -maxdepth 1 -name 'config-*+deb*-amd64' | grep -vE 'rt-amd64|cloud-amd64|hardened' | sort -V | tail -1)"
+      if [ -z "$f" ]; then f="$(find /boot -maxdepth 1 -name 'config-*-amd64' | grep -v hardened | sort -V | tail -1)"; fi
+      echo "$f" | grep .
+  register: _base
+  changed_when: false

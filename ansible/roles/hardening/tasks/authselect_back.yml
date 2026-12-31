@@ -1,0 +1,10 @@
+---
+- name: Use the authselect profile from before
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      read -r profile feats < {{ hardening_state }}/authselect.before
+      authselect select $profile $feats --force >/dev/null && rm -rf /etc/authselect/custom/passwdqc
+      rm -f {{ hardening_state }}/authselect.before
+    removes: "{{ hardening_state }}/authselect.before"
+  changed_when: true

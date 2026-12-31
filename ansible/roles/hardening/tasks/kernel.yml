@@ -1,0 +1,78 @@
+---
+- name: Settings on
+  when: hardening_kernel | bool
+  block:
+    - name: Which settings does this kernel not have
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          for k in {{ hardening_sysctl.keys() | join(' ') }}; do [ -e "/proc/sys/${k//.//}" ] || echo "$k"; done
+      register: _missing_keys
+      changed_when: false
+      check_mode: false
+
+    - name: Sysctl settings
+      ansible.builtin.template:
+        src: sysctl.conf.j2
+        dest: /etc/sysctl.d/zz-host-hardening.conf      # zz: must sort after 99-protect-links.conf
+        mode: "0644"
+      vars:
+        hardening_sysctl_missing: "{{ _missing_keys.stdout_lines }}"
+      register: _sysctl
+
+    - name: Load them
+      ansible.builtin.command: /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/zz-host-hardening.conf
+      when: _sysctl is changed
+      changed_when: true
+
+    - name: Block modules that nobody needs
+      ansible.builtin.template:
+        src: modprobe.conf.j2
+        dest: /etc/modprobe.d/host-hardening.conf
+        mode: "0644"
+
+    - name: Boot arguments, Rocky
+      ansible.builtin.include_tasks: boot_args_rocky.yml
+      vars:
+        boot_args_wanted: "{{ hardening_boot_args }}"
+      when: ansible_facts.distribution == 'Rocky'
+
+    - name: Folder for GRUB settings
+      ansible.builtin.file:
+        path: /etc/default/grub.d
+        state: directory
+        mode: "0755"
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Boot arguments, Debian and Ubuntu
+      ansible.builtin.copy:
+        content: |
+          # {{ hardening_mark }}
+          GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX {{ hardening_boot_args | join(' ') }}"
+        dest: /etc/default/grub.d/99-host-hardening.cfg
+        mode: "0644"
+      notify: [Update GRUB, Restart needed]
+      when: ansible_facts.os_family == 'Debian'
+
+- name: Settings off
+  when: not hardening_kernel | bool
+  block:
+    - name: Remove the files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/etc/sysctl.d/zz-host-hardening.conf, /etc/modprobe.d/host-hardening.conf]
+      notify: Restart needed
+
+    - name: Remove the boot arguments, Rocky
+      ansible.builtin.include_tasks: boot_args_rocky.yml
+      vars:
+        boot_args_wanted: []
+      when: ansible_facts.distribution == 'Rocky'
+
+    - name: Remove the boot arguments, Debian and Ubuntu
+      ansible.builtin.file:
+        path: /etc/default/grub.d/99-host-hardening.cfg
+        state: absent
+      notify: [Update GRUB, Restart needed]
+      when: ansible_facts.os_family == 'Debian'

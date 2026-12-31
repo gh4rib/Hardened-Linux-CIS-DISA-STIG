@@ -1,0 +1,25 @@
+---
+# grub_kernel: version, grub_how: set-default or reboot
+- name: GRUB starts the kernel that was chosen, not the highest number
+  ansible.builtin.copy:
+    content: "# Managed by Ansible, role kernel\nGRUB_DEFAULT=saved\n"
+    dest: /etc/default/grub.d/98-hardened-kernel.cfg
+    mode: "0644"
+
+- name: Choose {{ grub_kernel }}
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      c=/boot/grub/grub.cfg; if ! command -v update-grub >/dev/null || [ ! -d /boot/grub ]; then echo "no GRUB found. Choose the kernel in your own boot menu" >&2; exit 1; fi
+      update-grub 2>/dev/null
+      sub="$(grep -oE "gnulinux-advanced-[^' ]+" $c | head -1)"; ent="$(grep -oE "gnulinux-{{ grub_kernel | regex_escape }}-advanced-[^' ]+" $c | head -1)"
+      if [ -z "$sub" ] || [ -z "$ent" ]; then echo "no GRUB entry for {{ grub_kernel }}" >&2; exit 1; fi
+      grub-{{ grub_how }} "$sub>$ent"
+  register: _grub
+  changed_when: true
+  failed_when: _grub.rc != 0 and grub_how == 'reboot'
+
+- name: Note
+  ansible.builtin.debug:
+    msg: "{{ _grub.stderr }}"
+  when: _grub.rc != 0

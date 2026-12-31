@@ -1,0 +1,92 @@
+---
+- name: Passphrase policy
+  when: hardening_passwdqc | bool
+  block:
+    - name: Save the original file
+      ansible.builtin.include_tasks: keep_original.yml
+      vars:
+        keep: [/usr/share/pam-configs/passwdqc]
+    - name: Use the settings in /etc/passwdqc.conf
+      ansible.builtin.replace:
+        path: /usr/share/pam-configs/passwdqc
+        regexp: '(pam_passwdqc\.so)[ \t]*$'
+        replace: '\1 config=/etc/passwdqc.conf'
+      register: _passwdqc_conf
+      ignore_errors: "{{ ansible_check_mode }}"      # in check mode the package may not be there yet
+
+- name: Lockout
+  when: hardening_faillock | bool
+  block:
+    - name: Save the original file
+      ansible.builtin.include_tasks: keep_original.yml
+      vars:
+        keep: [/etc/security/faillock.conf]
+    - name: Lockout settings
+      ansible.builtin.template:
+        src: faillock.conf.j2
+        dest: /etc/security/faillock.conf
+        mode: "0644"
+    - name: PAM modules for the lockout
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "/usr/share/pam-configs/{{ item.name }}"
+        mode: "0644"
+      loop:
+        - name: faillock
+          content: "Name: Account lockout, record failures\nDefault: yes\nPriority: 0\nAuth-Type: Primary\nAuth:\n\t[default=die]\tpam_faillock.so authfail\n"
+        - name: faillock_notify
+          content: "Name: Account lockout, check and reset\nDefault: yes\nPriority: 1024\nAuth-Type: Primary\nAuth:\n\trequisite\tpam_faillock.so preauth\nAccount-Type: Primary\nAccount:\n\trequired\tpam_faillock.so\n"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _faillock_conf
+
+- name: Turn modules off that are not wanted
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      {% if not hardening_passwdqc | bool %}
+      if grep -q pam_passwdqc /etc/pam.d/common-password; then pam-auth-update --disable passwdqc; echo changed; fi
+      {% endif %}
+      {% if not hardening_faillock | bool %}
+      if [ -e /usr/share/pam-configs/faillock ]; then
+        pam-auth-update --package --remove faillock faillock_notify; rm -f /usr/share/pam-configs/faillock /usr/share/pam-configs/faillock_notify; echo changed; fi
+      {% endif %}
+      true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: _pamoff
+  changed_when: "'changed' in _pamoff.stdout"
+  when: not hardening_passwdqc | bool or not hardening_faillock | bool
+
+- name: Turn the wanted modules on
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      new={{ 1 if _passwdqc_conf is changed or _faillock_conf is changed else 0 }}; on='{{ _on | join(' ') }}'
+      case " $on " in *" passwdqc "*) grep -q pam_passwdqc /etc/pam.d/common-password || new=1;; esac
+      case " $on " in *" faillock "*) grep -q 'pam_faillock.so preauth' /etc/pam.d/common-auth || new=1;; esac
+      if [ $new = 1 ]; then pam-auth-update --package --enable $on; echo changed; fi
+      case " $on " in *" faillock "*) grep -q 'pam_faillock.so preauth' /etc/pam.d/common-auth || echo "by hand";; esac
+      true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  vars:
+    _on: "{{ (['passwdqc'] if hardening_passwdqc | bool else []) + (['faillock', 'faillock_notify'] if hardening_faillock | bool else []) }}"
+  register: _pamon
+  changed_when: "'changed' in _pamon.stdout"
+  when: _on | length > 0
+
+- name: Note that PAM was changed by hand
+  ansible.builtin.set_fact:
+    hardening_notes: "{{ hardening_notes + ['PAM was changed by hand before, so the lockout is not active. Run: sudo pam-auth-update'] }}"
+  when: "'by hand' in _pamon.stdout | default('')"
+
+- name: Cost of the password hash      # pam_unix ignores login.defs here, it needs the option itself
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      f=/etc/pam.d/common-password; want='{{ ' rounds=' ~ hardening_password_cost if hardening_password_cost | int > 0 else '' }}'
+      if [ "$(grep -oE ' rounds=[0-9]+' $f || true)" != "$want" ]; then
+        sed -E -i "/pam_unix\.so/{s/ rounds=[0-9]+//;s/[[:space:]]*\$/$want/}" $f; echo changed; fi
+  register: _cost
+  changed_when: "'changed' in _cost.stdout"

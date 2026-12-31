@@ -1,0 +1,51 @@
+---
+- name: Which build
+  ansible.builtin.include_tasks: find_build.yml
+  when: not kernel_version
+
+- name: Version
+  ansible.builtin.set_fact:
+    kernel_kv: "{{ kernel_version }}"
+  when: kernel_version | length > 0
+
+- name: Will it start
+  ansible.builtin.include_tasks: inspect.yml
+
+- name: Not with a known problem
+  ansible.builtin.assert:
+    that: kernel_problems | length == 0
+    fail_msg: "{{ kernel_problems }}"
+
+- name: Can GRUB forget the choice after one start
+  become: true
+  ansible.builtin.shell:
+    cmd: |
+      d={{ '/boot/grub2' if kernel_rocky | bool else '/boot/grub' }}; case "$(findmnt -no FSTYPE -T $d)" in zfs|btrfs) echo "$d is on a file system that GRUB cannot write to, so once would become always. Choose {{ kernel_kv }} by hand in the boot menu" >&2; exit 1;; esac
+      case "$(findmnt -no SOURCE -T $d)" in /dev/mapper/*) echo "/boot is on LVM or encrypted. GRUB may not be able to forget the choice";; esac
+  register: _once
+  changed_when: false
+  # kernel_action=all restarts a remote machine by itself, so there it has to be certain
+  failed_when: _once.rc != 0 or (_once.stdout | length > 0 and kernel_action | default('try') == 'all' and ansible_connection | default('ssh') != 'local')
+
+- name: Start it once, Rocky
+  become: true
+  ansible.builtin.shell:
+    cmd: |
+      e="$(find /boot/loader/entries -name '*-{{ kernel_kv }}.conf' | head -1)"; [ -n "$e" ] || { echo "no boot entry for {{ kernel_kv }}" >&2; exit 1; }
+      grub2-reboot "$(basename "$e" .conf)"
+  changed_when: true
+  when: kernel_rocky | bool
+
+- name: Start it once, Debian and Ubuntu
+  ansible.builtin.include_tasks:
+    file: grub_debian.yml
+    apply:
+      become: true
+  vars:
+    grub_kernel: "{{ kernel_kv }}"
+    grub_how: reboot
+  when: not kernel_rocky | bool
+
+- name: What is next
+  ansible.builtin.debug:
+    msg: "{{ [_once.stdout] | select | list + ['The next start uses ' ~ kernel_kv ~ ', once. If it hangs, switch the machine off and on: the old kernel starts again. If all is well: kernel_action=confirm'] }}"

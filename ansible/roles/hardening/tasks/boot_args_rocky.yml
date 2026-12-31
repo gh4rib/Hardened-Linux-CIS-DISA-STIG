@@ -1,0 +1,18 @@
+---
+# boot_args_wanted: list. Arguments that were there before are never removed.
+- name: Set the boot arguments of all kernels
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -e; s={{ hardening_state }}; want='{{ boot_args_wanted | join(' ') }}'
+      [ -e $s/cmdline.before ] || cp /proc/cmdline $s/cmdline.before
+      old="$(cat $s/boot-args 2>/dev/null || true)"
+      now="$(grubby --info=DEFAULT 2>/dev/null | grep '^args=' || true)"
+      add=0; for a in $want; do grep -qwF -- "$a" <<<"$now" || add=1; done
+      drop=""; for a in $old; do grep -qwF -- "$a" <<<"$want" || grep -qwF -- "$a" $s/cmdline.before || drop="$drop $a"; done
+      if [ -n "$drop" ]; then grubby --update-kernel=ALL --remove-args="${drop# }"; echo removed; fi
+      if [ $add = 1 ]; then grubby --update-kernel=ALL --args="$want"; echo added; fi
+      echo "$want" > $s/boot-args
+  register: _bootargs
+  changed_when: _bootargs.stdout | length > 0
+  notify: Restart needed

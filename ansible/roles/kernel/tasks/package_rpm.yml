@@ -1,0 +1,45 @@
+---
+- name: Compile
+  ansible.builtin.include_tasks: compile.yml
+  vars:
+    compile_targets: bzImage modules
+
+- name: Collect the files of the packages
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_out }}"
+    cmd: |
+      set -eo pipefail; src="{{ kernel_src }}"; out="$PWD"; st="$out/stage"; l="/lib/modules/{{ kernel_kv }}"; dev="$st/usr/src/kernels/{{ kernel_kv }}"
+      rm -rf "$st"; mkdir -p "$st$l"
+      ./mk -s INSTALL_MOD_PATH="$st" INSTALL_MOD_STRIP=1 modules_install > install.log 2>&1
+      rm -f "$st$l/build" "$st$l/source"; ln -s "/usr/src/kernels/{{ kernel_kv }}" "$st$l/build"; ln -s build "$st$l/source"
+      cp "$(./mk -s image_name | tail -1)" "$st$l/vmlinuz"; chmod 0755 "$st$l/vmlinuz"
+      cp System.map "$st$l/System.map"; cp .config "$st$l/config"; gzip -c Module.symvers > "$st$l/symvers.gz"
+      # headers for DKMS
+      if [ -x "$src/scripts/package/install-extmod-build" ]; then
+        ./mk -s run-command KBUILD_RUN_COMMAND="$src/scripts/package/install-extmod-build $dev"
+      else      # 6.1 has no such script. The same files as its Debian packaging takes
+        mkdir -p "$dev"
+        ( cd "$src"; { find . arch/x86 -maxdepth 1 -name 'Makefile*'; find include scripts -type f -o -type l; find arch/x86 -name Kbuild.platforms -o -name Platform
+            find $(find arch/x86 -name include -o -name scripts -type d) -type f; } | tar -c -f - -T - ) | tar -x -f - -C "$dev"
+        ( { if [ -e tools/objtool/objtool ]; then echo tools/objtool/objtool; fi; find arch/x86/include Module.symvers include scripts -type f; } | tar -c -f - -T - ) | tar -x -f - -C "$dev"
+      fi
+      cp .config Module.symvers "$dev/"; find "$dev" \( -name '*.o' -o -name '.*.cmd' \) -delete
+  changed_when: true
+
+- name: Package description
+  ansible.builtin.template:
+    src: kernel-hardened.spec.j2
+    dest: "{{ kernel_out }}/kernel-hardened.spec"
+    mode: "0644"
+
+- name: Make the packages
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_out }}"
+    cmd: |
+      set -e; pkg="{{ kernel_dir }}/packages"
+      rpmbuild -bb --define "_topdir $PWD/rpm" --define "_rpmdir $pkg" --define '_rpmfilename %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' --define '_binary_payload w3.zstdio' \
+        kernel-hardened.spec > rpm.log 2>&1 || { tail -5 rpm.log >&2; exit 1; }
+      rm -rf stage rpm; echo "{{ kernel_rpm_version }}-{{ kernel_rpm_release }}" > "$pkg/{{ kernel_kv }}.kv"
+  changed_when: true

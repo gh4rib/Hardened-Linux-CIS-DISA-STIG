@@ -1,0 +1,49 @@
+---
+- name: Download the source, about 280 MB
+  ansible.builtin.shell:
+    cmd: |
+      set -e; cd "{{ kernel_dir }}"; [ -d "{{ kernel_src }}/.git" ] || git init -q "{{ kernel_src }}"
+      cd "{{ kernel_src }}"; if git rev-parse -q --verify refs/tags/{{ kernel_release }} >/dev/null; then echo here; exit 0; fi
+      git fetch -q --depth 1 {{ kernel_hardened_url }} refs/tags/{{ kernel_release }}:refs/tags/{{ kernel_release }}
+  register: _fetch
+  changed_when: "'here' not in _fetch.stdout"
+  retries: 5
+  delay: 5
+  until: _fetch is success
+
+- name: Folder for the key of anthraxx
+  ansible.builtin.file:
+    path: "{{ kernel_dir }}/gnupg"
+    state: directory
+    mode: "0700"
+
+- name: Key of anthraxx
+  ansible.builtin.copy:
+    src: anthraxx.asc
+    dest: "{{ kernel_dir }}/gnupg/anthraxx.asc"
+    mode: "0600"
+
+- name: Is the release signed by anthraxx, and is it really the one that was asked for
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ kernel_src }}"
+    cmd: |
+      export GNUPGHOME="{{ kernel_dir }}/gnupg" LC_ALL=C
+      gpg --batch -q --import "$GNUPGHOME/anthraxx.asc" 2>/dev/null || { echo "cannot read the key" >&2; exit 1; }
+      raw="$(git -c gpg.program=gpg verify-tag --raw {{ kernel_release }} 2>&1)"
+      grep -qE '^\[GNUPG:\] VALIDSIG .* {{ kernel_key_fingerprint }}$' <<<"$raw" || { echo "the signature is NOT valid, do not use this source" >&2; exit 1; }
+      if grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|REVKEYSIG)' <<<"$raw"; then echo "the signature is NOT valid, do not use this source" >&2; exit 1; fi
+      [ "$(git cat-file tag {{ kernel_release }} | sed -n '1,/^$/s/^tag //p')" = {{ kernel_release }} ] || { echo "the signed name is another one" >&2; exit 1; }
+  changed_when: false
+
+- name: Unpack the checked release
+  ansible.builtin.shell:
+    chdir: "{{ kernel_src }}"
+    cmd: git -c advice.detachedHead=false checkout -q -f {{ kernel_release }} && git clean -q -f -d -x
+  changed_when: true
+
+- name: Folder of the build
+  ansible.builtin.file:
+    path: "{{ kernel_out }}"
+    state: directory
+    mode: "0755"

@@ -1,5 +1,5 @@
 ---
-# Hardened LTS kernel: 6.1 on Rocky 9, 6.12 on Rocky 10 and Debian 13.
+# Hardened kernel: long-term 6.1 on Rocky 9, long-term 6.12 on Rocky 10 and Debian 13, Ubuntu's own 6.8 with the hardening patch on Ubuntu 24.04.
 #   ansible-playbook kernel.yml -K -e kernel_action=ACTION
 #     check     newest release, what is installed, Secure Boot, free space
 #     build     tools, source, signature check, compile, packages

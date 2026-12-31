@@ -1,0 +1,13 @@
+## {{ hardening_mark }}
+{% for file in ['passwd', 'group', 'shadow', 'gshadow', 'security/opasswd'] %}
+-a always,exit -F arch=b64 -F path=/etc/{{ file }} -F perm=wa -F key=identity
+{% endfor %}
+-a always,exit -F arch=b64 -F path=/etc/sudoers -F perm=wa -F key=sudoers
+{% for w in _watch %}
+-a always,exit -F arch=b64 -F dir=/etc/{{ w.dir }} -F perm=wa -F key={{ w.key }}
+{% endfor %}
+-a always,exit -F arch=b64 -F path=/etc/ld.so.preload -F perm=wa -F key=preload
+-a always,exit -F arch=b64 -F dir=/etc/modprobe.d -F perm=wa -F key=modules
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -F key=modules
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -F key=time
+-a always,exit -F arch=b64 -S execve -C uid!=euid -F euid=0 -F key=user_emulation

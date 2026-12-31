@@ -1,0 +1,88 @@
+# name, run (exit code 0 = good, output explains a problem), when, level (WARN = does not fail the playbook)
+_rocky: "{{ ansible_facts.distribution == 'Rocky' }}"
+_hw: "{{ hardening_profile != 'vm' and not hardening_host.is_vm }}"
+_ssh: "{{ hardening_ssh | bool and hardening_host.has_sshd }}"
+hardening_checks:
+  - name: SELinux enforcing
+    when: "{{ _rocky | bool }}"
+    run: '[ "$(getenforce)" = Enforcing ]'
+  - name: AppArmor enabled
+    when: "{{ not _rocky | bool }}"
+    run: '[ "$(cat /sys/module/apparmor/parameters/enabled)" = Y ]'
+  - name: Boot arguments active
+    when: "{{ hardening_kernel | bool }}"
+    run: >-
+      r=0; for a in {{ hardening_boot_args | join(' ') }}; do grep -qwF -- "$a" /proc/cmdline || { echo "$a"; r=1; }; done; exit $r
+  - name: Sysctl settings active
+    when: "{{ hardening_kernel | bool }}"
+    run: >-
+      r=0; while IFS='=' read -r k v; do p="/proc/sys/${k//.//}"; if [ -e "$p" ] && [ "$(cat "$p")" != "$v" ]; then echo "$k=$(cat "$p")"; r=1; fi;
+      done < <(printf '%s\n' {% for k, v in hardening_sysctl.items() %}'{{ k }}={{ v }}' {% endfor %}); exit $r
+  - name: IOMMU active, otherwise turn on VT-d or AMD-Vi in the firmware
+    when: "{{ hardening_kernel | bool and _hw | bool }}"
+    level: WARN
+    run: '[ -n "$(ls -A /sys/class/iommu 2>/dev/null)" ]'
+  - name: LKRG loaded with the configured values
+    when: "{{ hardening_lkrg_on | bool }}"
+    run: '[ "$(cat /proc/sys/lkrg/profile_validate /proc/sys/lkrg/profile_enforce /proc/sys/lkrg/pcfi_validate | paste -sd" ")" = "{{ hardening_lkrg_levels | join(" ") }}" ]'
+  - name: LKRG enforces, not only logs
+    when: "{{ hardening_lkrg_on | bool }}"
+    level: WARN
+    run: '[ {{ hardening_lkrg }} = enforce ]'
+  - name: Hardened_malloc in the preload file
+    when: "{{ hardening_malloc_on | bool }}"
+    run: 'grep -qxF {{ hardening_malloc_lib }} /etc/ld.so.preload && [ "$(stat -c %a /etc/ld.so.preload)" = {{ 644 if hardening_malloc == "all" else 600 }} ]'
+  - name: Hardened_malloc active in a root process
+    when: "{{ hardening_malloc_on | bool }}"
+    run: 'grep -q libhardened_malloc /proc/$$/maps'
+  - name: SSH without root login
+    when: "{{ _ssh | bool }}"
+    level: WARN
+    run: 'sshd -T | grep -ix "permitrootlogin no" >/dev/null'
+  - name: SSH with keys only
+    when: "{{ _ssh | bool }}"
+    level: WARN
+    run: 'sshd -T | grep -ix "passwordauthentication no" >/dev/null'
+  - name: SSH with post-quantum key exchange first
+    when: "{{ _ssh | bool and hardening_ssh_pq | bool and not hardening_host.fips }}"
+    run: "sshd -T | grep -Ei '^kexalgorithms (mlkem|sntrup)' >/dev/null"
+  - name: Firewall running
+    when: "{{ hardening_firewall | bool }}"
+    run: "{{ 'systemctl is-active --quiet firewalld' if _rocky | bool else 'ufw status | grep \"^Status: active\" >/dev/null' }}"
+  - name: Account lockout in PAM
+    when: "{{ hardening_faillock | bool }}"
+    run: "grep -q pam_faillock /etc/pam.d/{{ 'password-auth' if _rocky | bool else 'common-auth' }}"
+  - name: Passwdqc in PAM
+    when: "{{ hardening_passwdqc | bool }}"
+    run: "grep -q pam_passwdqc /etc/pam.d/{{ 'system-auth' if _rocky | bool else 'common-password' }}"
+  - name: Automatic security updates
+    when: "{{ hardening_auto_updates | bool }}"
+    run: "{{ 'systemctl is-enabled --quiet dnf-automatic.timer' if _rocky | bool else 'apt-config dump APT::Periodic::Unattended-Upgrade | grep -q 1' }}"
+  - name: Audit service running
+    when: "{{ hardening_audit | bool }}"
+    run: systemctl is-active --quiet auditd
+  - name: Helper programs have no setuid rights
+    when: "{{ hardening_restrict_suid | bool and hardening_id != 'rocky9' }}"
+    run: "r=0; for p in {{ hardening_suid_paths | default([]) | join(' ') }}; do if [ -u $p ] || [ -g $p ]; then echo $p; r=1; fi; done; exit $r"
+  - name: Helper programs restricted with control
+    when: "{{ hardening_restrict_suid | bool and hardening_id == 'rocky9' }}"
+    level: WARN
+    run: '[ "$(control gpasswd 2>/dev/null)" = restricted ]'
+  - name: Every kernel has its kernel-modules package
+    when: "{{ _rocky | bool }}"
+    run: "r=0; for v in $(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\\n' | grep -v 'not installed'); do rpm -q kernel-modules-$v >/dev/null || { echo $v; r=1; }; done; exit $r"
+  - name: LKRG module for every installed kernel
+    when: "{{ hardening_lkrg_on | bool }}"
+    level: WARN
+    run: "r=0; for d in /lib/modules/*/modules.dep; do v=$(basename $(dirname $d)); modinfo -k $v lkrg >/dev/null 2>&1 || { echo $v; r=1; }; done; exit $r"
+  - name: CPU microcode package
+    when: "{{ not _rocky | bool and not hardening_host.is_vm }}"
+    level: WARN
+    run: "dpkg-query -W -f='${Status}' {{ 'intel' if hardening_host.is_intel else 'amd64' }}-microcode 2>/dev/null | grep 'ok installed' >/dev/null"
+  - name: AIDE baseline exists
+    when: "{{ hardening_aide | bool }}"
+    level: WARN
+    run: "test -e {{ hardening_aide_db }}"
+  - name: No empty passwords
+    when: true
+    run: "u=$(awk -F: '($2 == \"\") {print $1}' /etc/shadow); echo $u; [ -z \"$u\" ]"

@@ -1,0 +1,31 @@
+---
+- name: Which kernel runs now      # asked again, because the machine may have restarted in this run
+  ansible.builtin.command: uname -r
+  register: _running
+  changed_when: false
+  check_mode: false
+
+- name: Is it a hardened one
+  ansible.builtin.assert:
+    that: _running.stdout is search('-hardened[0-9]')
+    fail_msg: "The running kernel is {{ _running.stdout }}, not a hardened one. The new kernel did not start, or kernel_action=try and a restart are missing."
+
+- name: Make it the default, Rocky
+  become: true
+  ansible.builtin.command: "grubby --set-default /boot/vmlinuz-{{ _running.stdout }}"
+  changed_when: true
+  when: kernel_rocky | bool
+
+- name: Make it the default, Debian and Ubuntu
+  ansible.builtin.include_tasks:
+    file: grub_debian.yml
+    apply:
+      become: true
+  vars:
+    grub_kernel: "{{ _running.stdout }}"
+    grub_how: set-default
+  when: not kernel_rocky | bool
+
+- name: What is next
+  ansible.builtin.debug:
+    msg: "{{ _running.stdout }} is the default now. Run site.yml again: some settings depend on the kernel, and LKRG needs a module for it."

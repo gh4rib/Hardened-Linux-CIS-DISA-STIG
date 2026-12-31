@@ -1,0 +1,46 @@
+---
+- name: Audit rules on
+  when: hardening_audit | bool
+  block:
+    - name: Which folders exist      # the kernel refuses a rule for a missing folder, and the rules after it are lost
+      ansible.builtin.stat:
+        path: "/etc/{{ item.dir }}"
+      loop: [{dir: sudoers.d, key: sudoers}, {dir: pam.d, key: pam}, {dir: ssh, key: sshd}]
+      loop_control:
+        label: "{{ item.dir }}"
+      register: _dirs
+      check_mode: false
+
+    - name: Rules
+      ansible.builtin.template:
+        src: audit.rules.j2
+        dest: /etc/audit/rules.d/60-host-hardening.rules
+        mode: "0640"
+      vars:
+        _watch: "{{ _dirs.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+      register: _rules
+
+    - name: Load them
+      ansible.builtin.command: augenrules --load
+      register: _load
+      changed_when: true
+      failed_when: false
+      when: _rules is changed
+
+    - name: Note that they are not loaded yet
+      ansible.builtin.set_fact:
+        hardening_notes: "{{ hardening_notes + ['The audit rules are saved, but not loaded yet. They work after a restart.'] }}"
+      when: _rules is changed and _load.rc | default(0) != 0
+
+    - name: Audit service
+      ansible.builtin.systemd_service:
+        name: auditd
+        enabled: true
+      ignore_errors: "{{ ansible_check_mode }}"      # in check mode the package may not be there yet
+
+- name: Audit rules off
+  ansible.builtin.file:
+    path: /etc/audit/rules.d/60-host-hardening.rules
+    state: absent
+  notify: Restart needed
+  when: not hardening_audit | bool

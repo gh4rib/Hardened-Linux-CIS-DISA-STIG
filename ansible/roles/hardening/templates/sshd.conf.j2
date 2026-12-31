@@ -1,0 +1,22 @@
+# {{ hardening_mark }}
+PermitRootLogin {{ _root_login }}
+{% if _passwords %}
+PasswordAuthentication {{ _passwords }}
+KbdInteractiveAuthentication {{ _passwords }}
+{% endif %}
+PermitEmptyPasswords no
+MaxAuthTries 4
+LoginGraceTime 60
+ClientAliveInterval 300
+ClientAliveCountMax 3
+X11Forwarding no
+AllowTcpForwarding {{ hardening_forwarding }}
+AllowAgentForwarding {{ hardening_forwarding }}
+PermitUserEnvironment no
+LogLevel VERBOSE
+{% if hardening_banner %}
+Banner /etc/issue.net
+{% endif %}
+{% if hardening_ssh_pq | bool and not hardening_host.fips %}
+KexAlgorithms {{ _kex_list | join(',') }}
+{% endif %}

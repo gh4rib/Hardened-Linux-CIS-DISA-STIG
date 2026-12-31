@@ -1,0 +1,21 @@
+---
+# compile_targets: what make has to do
+- name: Compile
+  block:
+    - name: "Run make. With kernel_modules=all this can take hours. Progress: tail -f {{ kernel_out }}/build.log"
+      ansible.builtin.shell:
+        cmd: "./mk -j{{ kernel_jobs }} {{ compile_targets }} > build.log 2>&1"
+        chdir: "{{ kernel_out }}"
+      async: 86400
+      poll: 30
+      changed_when: true
+  rescue:
+    - name: Find the reason
+      ansible.builtin.shell:
+        chdir: "{{ kernel_out }}"
+        cmd: "grep -nE 'error:|Error [0-9]|No space left|Killed|undefined!' build.log | head -12; df -Ph . | tail -1"
+      register: _why
+      changed_when: false
+    - name: The build failed
+      ansible.builtin.fail:
+        msg: "{{ _why.stdout_lines + ['The whole log is ' ~ kernel_out ~ '/build.log. Killed = out of memory, try -e kernel_jobs=2. Disk full = set kernel_work to another place.'] }}"

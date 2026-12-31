@@ -1,0 +1,14 @@
+galaxy_info:
+  role_name: hardening
+  author: Alireza Gharib
+  description: Hardening for Rocky Linux 9, Rocky Linux 10, Debian 13 and Ubuntu 24.04
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions: ["9", "10"]
+    - name: Debian
+      versions: [trixie]
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

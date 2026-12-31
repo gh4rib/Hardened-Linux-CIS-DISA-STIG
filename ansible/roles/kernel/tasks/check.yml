@@ -1,0 +1,18 @@
+---
+- name: Newest releases
+  ansible.builtin.include_tasks: newest.yml
+
+- name: Free space
+  ansible.builtin.shell:
+    cmd: "d={{ kernel_dir }}; while [ ! -d \"$d\" ]; do d=$(dirname \"$d\"); done; df -Pk \"$d\" | awk 'NR==2{print int($4/1048576)}'"
+  register: _free
+  changed_when: false
+  check_mode: false
+
+- name: Result
+  ansible.builtin.debug:
+    msg:
+      - "newest hardened kernel: {{ kernel_newest | default('none', true) }}   {{ 'source of Ubuntu' if kernel_from_ubuntu | bool else 'kernel.org' }}: {{ kernel_newest_upstream | default('unknown', true) }}"
+      - "running: {{ kernel_now.running }}   hardened kernels installed: {{ kernel_now.installed | join(', ') | default('none', true) }}"
+      - "Secure Boot: {{ 'ON. This kernel is not signed and will not start until you turn it off in the firmware' if kernel_now.secure_boot else 'off' }}"
+      - "free in {{ kernel_dir }}: {{ _free.stdout }} GB. kernel_modules=all needs about 25 GB, local about 8 GB"
